@@ -20,6 +20,7 @@ import { downloadUrl, loadFile, normalizeFile, releaseLoadedFile } from '../util
 import { renderIcon, type IconName } from '../utils/icons';
 import { Toolbar } from './Toolbar';
 import { clearHighlights, highlightText, type SearchMatch } from './search';
+import { contentCapabilities } from './capabilities';
 
 const ROOT_CLASS = 'mfv-root';
 
@@ -75,6 +76,9 @@ export class MultiFileViewer {
       fullscreen: false,
       canPaginate: false,
       canSearch: false,
+      ...contentCapabilities(this.content),
+      canDownload: false,
+      canFullscreen: Boolean(document.fullscreenEnabled && this.root.requestFullscreen),
       search: emptySearch()
     };
 
@@ -138,6 +142,10 @@ export class MultiFileViewer {
     this.applyRootOptions();
     this.renderToolbar();
 
+    if (previous.downloadable !== this.options.downloadable || previous.printable !== this.options.printable) {
+      this.updateState({});
+    }
+
     if (options.file && !sameFile(options.file, previousFile)) {
       void this.api.setFile(options.file, {
         filename: options.filename,
@@ -197,6 +205,7 @@ export class MultiFileViewer {
       setZoom: (zoom) => this.setZoom(zoom),
       rotate: (degrees = 90) => this.setRotate(this.state.rotate + degrees),
       reset: () => {
+        if (!this.state.canReset || this.destroyed) return;
         this.updateState({ zoom: this.options.initialZoom, rotate: 0 });
         this.options.onZoomChange?.(this.state.zoom);
         this.options.onRotateChange?.(this.state.rotate);
@@ -236,6 +245,8 @@ export class MultiFileViewer {
       currentPage: undefined,
       canPaginate: false,
       canSearch: false,
+      ...contentCapabilities(this.content),
+      canDownload: false,
       search: emptySearch(),
       file: undefined,
       kind: fallback?.type ?? 'unknown'
@@ -402,7 +413,7 @@ export class MultiFileViewer {
       existingOverflow.remove();
     }
 
-    const actions = Array.from(right.children).filter((child): child is HTMLElement => child instanceof HTMLElement);
+    const actions = Array.from(right.children).filter((child): child is HTMLElement => child instanceof HTMLElement && !child.hidden);
     if (actions.length <= 1 || right.scrollWidth <= right.clientWidth + 1) {
       return;
     }
@@ -422,7 +433,7 @@ export class MultiFileViewer {
     right.appendChild(overflow);
 
     while (right.scrollWidth > right.clientWidth + 1) {
-      const candidates = Array.from(right.children).filter((child): child is HTMLElement => child instanceof HTMLElement && child !== overflow);
+      const candidates = Array.from(right.children).filter((child): child is HTMLElement => child instanceof HTMLElement && !child.hidden && child !== overflow);
       const candidate = candidates[candidates.length - 1];
       if (!candidate) {
         break;
@@ -471,7 +482,7 @@ export class MultiFileViewer {
   }
 
   private setZoom(zoom: number): void {
-    if (this.destroyed || !Number.isFinite(zoom)) return;
+    if (this.destroyed || !this.state.canZoom || !Number.isFinite(zoom)) return;
     const nextZoom = clamp(zoom, this.options.minZoom, this.options.maxZoom);
     if (nextZoom === this.state.zoom) {
       return;
@@ -482,7 +493,7 @@ export class MultiFileViewer {
   }
 
   private setRotate(rotate: number): void {
-    if (this.destroyed || !Number.isFinite(rotate)) return;
+    if (this.destroyed || !this.state.canRotate || !Number.isFinite(rotate)) return;
     const nextRotate = ((rotate % 360) + 360) % 360;
     this.updateState({ rotate: nextRotate });
     this.options.onRotateChange?.(nextRotate);
@@ -490,6 +501,7 @@ export class MultiFileViewer {
   }
 
   private fitWidth(): void {
+    if (this.destroyed || !this.state.canFitWidth || this.state.loading) return;
     const page = this.content.querySelector<HTMLElement>('.mfv-pdf-page, .mfv-word, .mfv-markdown, .mfv-text, .mfv-code, .mfv-excel-table, .mfv-image');
     if (!page) {
       this.setZoom(1);
@@ -505,6 +517,7 @@ export class MultiFileViewer {
   }
 
   private async setFullscreen(enabled?: boolean): Promise<void> {
+    if (this.destroyed || !this.state.canFullscreen) return;
     const shouldEnter = enabled ?? !this.state.fullscreen;
     if (shouldEnter && !document.fullscreenElement) {
       await this.root.requestFullscreen?.();
@@ -530,7 +543,7 @@ export class MultiFileViewer {
   };
 
   private async download(filename?: string): Promise<void> {
-    if (!this.file) {
+    if (!this.file || !this.state.canDownload || this.destroyed) {
       return;
     }
 
@@ -545,45 +558,54 @@ export class MultiFileViewer {
   }
 
   private print(): void {
-    if (!this.file) {
+    if (!this.file || !this.state.canPrint || this.state.loading || this.destroyed) {
       return;
     }
 
+    const frame = createElement('iframe', {
+      className: 'mfv-print-frame',
+      attrs: { title: 'print' }
+    });
+    frame.addEventListener('load', () => {
+      frame.contentWindow?.focus();
+      frame.contentWindow?.print();
+      setTimeout(() => frame.remove(), 1000);
+    }, { once: true });
     if (this.file.kind === 'pdf' || this.file.kind === 'image' || this.file.kind === 'html') {
-      const frame = createElement('iframe', {
-        className: 'mfv-print-frame',
-        attrs: {
-          src: this.file.url ?? String(this.file.source),
-          title: 'print'
-        }
-      });
-      document.body.appendChild(frame);
-      frame.addEventListener('load', () => {
-        frame.contentWindow?.focus();
-        frame.contentWindow?.print();
-        setTimeout(() => frame.remove(), 1000);
-      });
-      return;
+      frame.src = this.file.url ?? String(this.file.source);
+    } else {
+      // noopener window.open() returns null in browsers. A local print frame also
+      // avoids losing table/code styles when opening the print view.
+      const styles = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]'))
+        .map(element => element.outerHTML).join('');
+      const content = this.content.cloneNode(true) as HTMLElement;
+      clearHighlights(content);
+      frame.srcdoc = `<!doctype html><html><head><title>${escapeHtml(this.file.name)}</title>${styles}</head><body>${content.innerHTML}</body></html>`;
     }
-
-    const printWindow = window.open('', '_blank', 'noopener,noreferrer');
-    if (!printWindow) {
-      return;
-    }
-    printWindow.document.write(`<!doctype html><html><head><title>${escapeHtml(this.file.name)}</title></head><body>${this.content.innerHTML}</body></html>`);
-    printWindow.document.close();
-    printWindow.focus();
-    printWindow.print();
+    document.body.appendChild(frame);
   }
 
   private setSheet(sheetName: string): void {
+    if (this.destroyed || this.state.kind !== 'excel') return;
     this.updateState({ activeSheet: sheetName });
     this.options.onSheetChange?.(sheetName);
     void this.renderCurrentFile();
   }
 
   private updateState(patch: Partial<ViewerState>): void {
-    if (this.destroyed || Object.entries(patch).every(([key, value]) => this.state[key as keyof ViewerState] === value)) return;
+    if (this.destroyed) return;
+    const next = { ...this.state, ...patch };
+    const capabilities = next.error || !this.file
+      ? contentCapabilities(this.content)
+      : next.loading ? undefined : contentCapabilities(this.content, this.file);
+    patch = {
+      ...patch,
+      ...capabilities,
+      ...(capabilities ? { canPrint: capabilities.canPrint && this.options.printable } : {}),
+      canDownload: Boolean(this.file && this.options.downloadable),
+      canFullscreen: Boolean(document.fullscreenEnabled && this.root.requestFullscreen)
+    };
+    if (Object.entries(patch).every(([key, value]) => this.state[key as keyof ViewerState] === value)) return;
     const previous = this.state;
     this.state = {
       ...this.state,
@@ -670,7 +692,7 @@ export class MultiFileViewer {
           if (!frame.contentDocument!.getElementById('mfv-search-style')) {
             const style = frame.contentDocument!.createElement('style');
             style.id = 'mfv-search-style';
-            style.textContent = '.mfv-search-highlight{padding:0;margin:0;color:inherit;background:#ffe68a;font:inherit}.mfv-search-highlight.is-active{background:#ffb35c}';
+            style.textContent = 'mark.mfv-search-highlight{display:inline;position:static;padding:0;margin:0;border:0;border-radius:2px;color:inherit;background:#fff0a0;font:inherit;line-height:inherit}mark.mfv-search-highlight.is-active{background:#ffbd66;box-shadow:0 0 0 1px rgb(196 111 0 / 65%)}';
             frame.contentDocument!.head.append(style);
           }
           roots.push(body);
@@ -691,7 +713,7 @@ export class MultiFileViewer {
     if (this.destroyed) return { ...this.state.search };
     this.clearSearchHighlights();
     this.matches = [];
-    this.updateState({ search: { query, total: 0, current: 0, caseSensitive: options.caseSensitive ?? false } });
+    this.updateState({ search: { query: this.state.canSearch ? query : '', total: 0, current: 0, caseSensitive: options.caseSensitive ?? false } });
     if (!this.rendering) this.rebuildSearch(true);
     return { ...this.state.search };
   }

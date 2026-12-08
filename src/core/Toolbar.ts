@@ -2,6 +2,12 @@ import type { RequiredViewerOptions, ViewerApi, ViewerState } from '../types';
 import { createElement, makeButton } from '../utils/dom';
 import { renderIcon, type IconName } from '../utils/icons';
 
+type ContentAction = 'zoom' | 'rotate' | 'fitWidth' | 'reset' | 'print' | 'download' | 'fullscreen';
+const capabilityKeys = {
+  zoom: 'canZoom', rotate: 'canRotate', fitWidth: 'canFitWidth', reset: 'canReset',
+  print: 'canPrint', download: 'canDownload', fullscreen: 'canFullscreen'
+} as const;
+
 /** Keep inputs mounted during state changes so typing, focus and IME composition survive. */
 export class Toolbar {
   private key = '';
@@ -17,6 +23,8 @@ export class Toolbar {
   private next?: HTMLButtonElement;
   private clear?: HTMLButtonElement;
   private fullscreen?: HTMLButtonElement;
+  private actions = new Map<ContentAction, HTMLElement>();
+  private actionGroup?: HTMLElement;
 
   constructor(private container: HTMLElement, private api: ViewerApi) {}
 
@@ -26,6 +34,23 @@ export class Toolbar {
       this.key = key;
       this.build(options);
     }
+    this.actions.forEach((element, action) => {
+      element.hidden = !state[capabilityKeys[action]];
+      element.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button').forEach(control => {
+        control.disabled = state.loading;
+      });
+      if (element instanceof HTMLButtonElement) {
+        element.disabled = state.loading && action !== 'download' && action !== 'fullscreen';
+      }
+    });
+    const zoomOut = this.actions.get('zoom')?.querySelector<HTMLButtonElement>('[data-action="zoomOut"]');
+    const zoomIn = this.actions.get('zoom')?.querySelector<HTMLButtonElement>('[data-action="zoomIn"]');
+    if (zoomOut) zoomOut.disabled = state.loading || state.zoom <= options.minZoom;
+    if (zoomIn) zoomIn.disabled = state.loading || state.zoom >= options.maxZoom;
+    if (this.actionGroup) {
+      this.actionGroup.hidden = !Array.from(this.actions.values()).some(element => !element.hidden)
+        && !(options.toolbar.pageNavigation && state.canPaginate);
+    }
     if (this.filename) {
       this.filename.textContent = state.file?.name ?? options.filename ?? '';
       this.filename.title = this.filename.textContent;
@@ -33,6 +58,7 @@ export class Toolbar {
     if (this.pageGroup && this.pageInput && this.pageCount) {
       this.pageGroup.hidden = !state.canPaginate;
       this.pageInput.max = String(state.pageCount ?? 1);
+      this.pageInput.disabled = state.loading;
       if (document.activeElement !== this.pageInput) this.pageInput.value = String(state.currentPage ?? 1);
       this.pageCount.textContent = `/ ${state.pageCount ?? 0} ${options.locale.page}`;
     }
@@ -41,11 +67,12 @@ export class Toolbar {
     }
     if (this.searchGroup && this.searchInput && this.searchCount) {
       this.searchGroup.hidden = !state.canSearch;
+      this.searchInput.disabled = state.loading;
       if (this.searchInput.value !== state.search.query) this.searchInput.value = state.search.query;
       this.searchCount.textContent = state.search.query ? `${state.search.current}/${state.search.total}` : '';
       this.searchCount.title = state.search.query && !state.search.total ? options.locale.noMatches : '';
-      if (this.previous) this.previous.disabled = !state.search.total;
-      if (this.next) this.next.disabled = !state.search.total;
+      if (this.previous) this.previous.disabled = state.loading || !state.search.total;
+      if (this.next) this.next.disabled = state.loading || !state.search.total;
       if (this.clear) this.clear.hidden = !state.search.query;
     }
     if (this.fullscreen) {
@@ -58,6 +85,7 @@ export class Toolbar {
 
   private button(icon: IconName, label: string, handler: () => void): HTMLButtonElement {
     const button = makeButton(renderIcon(icon), label, 'mfv-toolbar-button mfv-icon-button', true);
+    button.dataset.action = icon;
     button.addEventListener('click', handler);
     return button;
   }
@@ -67,6 +95,7 @@ export class Toolbar {
     this.filename = this.pageGroup = this.pageCount = this.searchGroup = this.searchCount = undefined;
     this.pageInput = this.zoomInput = this.searchInput = undefined;
     this.previous = this.next = this.clear = this.fullscreen = undefined;
+    this.actions.clear();
     const { toolbar, locale } = options;
     this.container.dataset.variant = toolbar.variant;
     const title = createElement('div', { className: 'mfv-toolbar-group mfv-toolbar-title' });
@@ -74,6 +103,12 @@ export class Toolbar {
     this.filename = createElement('div', { className: 'mfv-file-name' });
     title.append(this.filename);
     const actions = createElement('div', { className: 'mfv-toolbar-group mfv-toolbar-actions' });
+    this.actionGroup = actions;
+    const appendAction = (action: ContentAction, element: HTMLElement) => {
+      element.dataset.action = action;
+      this.actions.set(action, element);
+      actions.append(element);
+    };
 
     if (toolbar.pageNavigation) {
       this.pageGroup = createElement('div', { className: 'mfv-toolbar-control mfv-toolbar-pages' });
@@ -119,7 +154,7 @@ export class Toolbar {
         this.zoomInput,
         this.button('zoomIn', locale.zoomIn, () => this.api.zoomIn())
       );
-      actions.append(group);
+      appendAction('zoom', group);
     }
     if (toolbar.fitWidth) {
       const button = this.button('fitWidth', locale.fitWidth, () => this.api.fitWidth());
@@ -127,15 +162,15 @@ export class Toolbar {
         button.classList.remove('mfv-icon-button');
         button.append(createElement('span', { text: locale.fitWidth }));
       }
-      actions.append(button);
+      appendAction('fitWidth', button);
     }
-    if (toolbar.rotate) actions.append(this.button('rotate', locale.rotate, () => this.api.rotate()));
-    if (toolbar.reset) actions.append(this.button('reset', locale.reset, () => this.api.reset()));
-    if (toolbar.print && options.printable) actions.append(this.button('print', locale.print, () => this.api.print()));
-    if (toolbar.download && options.downloadable) actions.append(this.button('download', locale.download, () => void this.api.download()));
+    if (toolbar.rotate) appendAction('rotate', this.button('rotate', locale.rotate, () => this.api.rotate()));
+    if (toolbar.reset) appendAction('reset', this.button('reset', locale.reset, () => this.api.reset()));
+    if (toolbar.print && options.printable) appendAction('print', this.button('print', locale.print, () => this.api.print()));
+    if (toolbar.download && options.downloadable) appendAction('download', this.button('download', locale.download, () => void this.api.download()));
     if (toolbar.fullscreen) {
       this.fullscreen = this.button('fullscreen', locale.fullscreen, () => void this.api.fullscreen());
-      actions.append(this.fullscreen);
+      appendAction('fullscreen', this.fullscreen);
     }
     this.container.append(title, actions);
 

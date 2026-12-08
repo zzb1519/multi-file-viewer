@@ -137,6 +137,117 @@ async function run() {
   });
   api.destroy();
 
+  await test('Toolbar controls follow actual file capabilities across format changes', async () => {
+    api = makeViewer({ toolbar: { variant: 'compact', filename: false, print: true }, printable: true });
+    const available = (action: string) => {
+      const element = fixture.querySelector<HTMLElement>(`[data-action="${action}"]`);
+      return Boolean(element && !element.hidden);
+    };
+    const check = (expected: { zoom: boolean; rotate: boolean; fitWidth: boolean; print: boolean; search: boolean; pages: boolean }) => {
+      const state = api.getState();
+      assert(state.canZoom === expected.zoom && available('zoom') === expected.zoom, `${state.kind}: zoom capability/control`);
+      assert(state.canRotate === expected.rotate && available('rotate') === expected.rotate, `${state.kind}: rotate capability/control`);
+      assert(state.canFitWidth === expected.fitWidth && available('fitWidth') === expected.fitWidth, `${state.kind}: fit-width capability/control`);
+      assert(state.canPrint === expected.print && available('print') === expected.print, `${state.kind}: print capability/control`);
+      assert(state.canReset === (expected.zoom || expected.rotate) && available('reset') === state.canReset, `${state.kind}: reset capability/control`);
+      assert(state.canSearch === expected.search && !fixture.querySelector<HTMLElement>('.mfv-toolbar-search')!.hidden === expected.search, `${state.kind}: search visibility`);
+      assert(state.canPaginate === expected.pages && !fixture.querySelector<HTMLElement>('.mfv-toolbar-pages')!.hidden === expected.pages, `${state.kind}: page visibility`);
+      assert(state.canDownload && available('download'), `${state.kind}: download unavailable`);
+    };
+    await load(api, 'document.pdf');
+    check({ zoom: true, rotate: true, fitWidth: true, print: true, search: true, pages: true });
+    for (const name of ['document.txt', 'document.md', 'document.ts', 'document.docx']) {
+      await load(api, name);
+      check({ zoom: true, rotate: true, fitWidth: false, print: true, search: true, pages: false });
+    }
+    await load(api, 'book.xlsx');
+    check({ zoom: true, rotate: false, fitWidth: false, print: true, search: true, pages: false });
+    const excel = api.getState();
+    api.rotate();
+    api.fitWidth();
+    assert(api.getState().rotate === excel.rotate && api.getState().zoom === excel.zoom && !api.getState().loading, 'Unsupported Excel actions changed state');
+    await load(api, 'document.html');
+    check({ zoom: false, rotate: false, fitWidth: false, print: true, search: true, pages: false });
+    await load(api, 'image.svg');
+    check({ zoom: true, rotate: true, fitWidth: true, print: true, search: false, pages: false });
+    assert(api.search('Alpha').total === 0 && api.getState().search.query === '' && !fixture.querySelector('mark'), 'Image search must be unavailable');
+    api.fitWidth();
+    await waitFor(() => !api.getState().loading);
+    const image = fixture.querySelector<HTMLImageElement>('.mfv-image')!;
+    const viewport = fixture.querySelector<HTMLElement>('.mfv-viewport')!;
+    assert(Math.abs(image.getBoundingClientRect().width - (viewport.clientWidth - 32)) < 4, 'Image fit-width did not scale');
+    for (const name of ['audio.mp3', 'video.mp4', 'legacy.doc', 'unsupported.bin']) {
+      await load(api, name);
+      check({ zoom: false, rotate: false, fitWidth: false, print: false, search: false, pages: false });
+      const before = api.getState();
+      api.zoomIn(); api.rotate(); api.reset(); api.fitWidth(); api.search('Alpha');
+      assert(api.getState().zoom === before.zoom && api.getState().rotate === before.rotate && !api.getState().loading, `${name}: unsupported APIs changed state`);
+      assert(api.getState().search.total === 0 && !fixture.querySelector('mark'), `${name}: stale highlights`);
+    }
+    await load(api, 'no-text.pdf');
+    check({ zoom: true, rotate: true, fitWidth: true, print: true, search: false, pages: true });
+    api.destroy();
+  });
+
+  await test('Error/loading states hide unsupported actions and overflow never exposes them', async () => {
+    fixture.replaceChildren();
+    const viewer = new MultiFileViewer(fixture, { toolbar: { filename: false, print: true }, printable: true });
+    api = viewer.api;
+    assert(!api.getState().canZoom && !api.getState().canDownload, 'Empty viewer capabilities');
+    assert(fixture.querySelector<HTMLElement>('[data-action="zoom"]')!.hidden, 'Empty viewer zoom visible');
+    await load(api, 'book.xlsx');
+    fixture.style.width = '230px';
+    await frame(); await frame();
+    fixture.querySelectorAll<HTMLElement>('.mfv-toolbar-menu [data-action]').forEach(element => {
+      assert(!['rotate', 'fitWidth'].includes(element.dataset.action!), 'Unsupported action moved into overflow');
+    });
+    viewer.setOptions({ downloadable: false, printable: false });
+    assert(!api.getState().canDownload && !api.getState().canPrint, 'Policy options did not update capabilities');
+    assert(fixture.querySelector<HTMLElement>('[data-action="download"]') === null, 'Download policy ignored');
+    fixture.style.width = '1100px';
+    await api.setFile('/fixtures/broken.png');
+    assert(Boolean(api.getState().error) && !api.getState().canZoom && !api.getState().canPrint && !api.getState().canSearch, 'Broken image capabilities');
+    assert(fixture.querySelector<HTMLElement>('[data-action="zoom"]')!.hidden, 'Broken image zoom visible');
+    viewer.destroy();
+  });
+
+  await test('PDF text-layer option disables search without disabling PDF navigation', async () => {
+    api = makeViewer({ pdf: { renderTextLayer: false } });
+    await load(api, 'document.pdf');
+    assert(api.getState().canPaginate && api.getState().canZoom && !api.getState().canSearch, 'PDF with disabled text layer');
+    assert(fixture.querySelector<HTMLElement>('.mfv-toolbar-search')!.hidden, 'Search shown without text');
+    api.destroy();
+  });
+
+  await test('Enabled text printing opens a styled local frame without search markup', async () => {
+    api = makeViewer({ printable: true });
+    await load(api, 'document.txt');
+    api.search('alpha');
+    let printed = false;
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        record.addedNodes.forEach(node => {
+          if (node instanceof HTMLIFrameElement && node.classList.contains('mfv-print-frame')) {
+            // Stub the print dialog while still exercising iframe loading and dispatch.
+            node.contentWindow!.print = () => { printed = true; };
+          }
+        });
+      }
+    });
+    observer.observe(document.body, { childList: true });
+    try {
+      api.print();
+      await waitFor(() => printed, 'Print frame never invoked print');
+      const print = document.querySelector<HTMLIFrameElement>('.mfv-print-frame')!;
+      assert(print.srcdoc.includes('<style') && print.srcdoc.includes('Alpha alpha ALPHA'), 'Print content/styles missing');
+      assert(!print.contentDocument!.querySelector('mark.mfv-search-highlight'), 'Search highlights leaked into print');
+    } finally {
+      observer.disconnect();
+      document.querySelectorAll('.mfv-print-frame').forEach(frame => frame.remove());
+      api.destroy();
+    }
+  });
+
   await test('Custom toolbar mount/cleanup, subscriptions and callback-only updates', async () => {
     fixture.replaceChildren();
     let mounts = 0;
@@ -273,6 +384,8 @@ async function run() {
   api = makeViewer();
   await load(api, 'document.pdf');
   api.search('alpha');
+  fixture.querySelector<HTMLElement>('.mfv-root')!.style.setProperty('--mfv-search-highlight', '#fff0a0');
+  fixture.querySelector<HTMLElement>('.mfv-root')!.style.setProperty('--mfv-search-active-highlight', '#ffbd66');
   return { passed: results.filter(result => !result.error).length, failed: results.filter(result => result.error).length, results };
 }
 

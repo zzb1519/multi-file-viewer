@@ -362,6 +362,7 @@
 
 .mfv-pdf-page {
   position: relative;
+  isolation: isolate;
   background: #ffffff;
   border: 1px solid var(--mfv-border);
   box-shadow: 0 8px 24px rgb(23 32 51 / 10%);
@@ -381,6 +382,9 @@
   text-size-adjust: none;
   forced-color-adjust: none;
   transform-origin: 0 0;
+  /* PDF glyphs live in the canvas below. Multiply preserves their ink even when
+     the host app supplies opaque highlight colors through CSS variables. */
+  mix-blend-mode: multiply;
 }
 
 .mfv-pdf-text-layer :is(span, br) {
@@ -408,17 +412,30 @@
   transform: rotate(270deg) translateX(-100%);
 }
 
-.mfv-search-highlight {
+.mfv-root mark.mfv-search-highlight {
+  display: inline;
+  position: static;
   padding: 0;
   margin: 0;
   color: inherit;
-  background: var(--mfv-search-highlight, rgb(255 214 0 / 40%));
-  border-radius: 1px;
+  background: var(--mfv-search-highlight, #fff0a0);
+  border: 0;
+  border-radius: 2px;
   font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  white-space: inherit;
 }
 
-.mfv-search-highlight.is-active {
-  background: var(--mfv-search-active-highlight, rgb(255 145 0 / 60%));
+.mfv-root mark.mfv-search-highlight.is-active {
+  background: var(--mfv-search-active-highlight, #ffbd66);
+  box-shadow: 0 0 0 1px rgb(196 111 0 / 65%);
+}
+
+.mfv-pdf-text-layer mark.mfv-search-highlight {
+  /* Keep PDF.js text transparent: the canvas remains the source of visible glyphs. */
+  color: transparent;
+  -webkit-text-fill-color: transparent;
 }
 
 .mfv-word,

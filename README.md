@@ -359,6 +359,21 @@ unsubscribe();
 
 `ViewerSearchState` contains `query`, `total`, `current` (one-based; `0` for no match), and `caseSensitive`. `onStateChange`, `onPageChange`, and `onSearchChange` are also available as options. React refs and Vue refs expose the same methods; Vue also exposes `ref.api`. React users should unsubscribe in their effect cleanup.
 
+The built-in toolbar hides unsupported actions automatically. Custom toolbars should use `state.canZoom`, `canRotate`, `canFitWidth`, `canReset`, `canPrint`, `canDownload`, and `canFullscreen`, in addition to `canSearch` / `canPaginate`. Disable document operations while `state.loading`. Print/download capabilities respect `printable` / `downloadable`; fullscreen depends on browser support. Enabling a toolbar option cannot force an unsupported action to appear. Unsupported APIs do not change the document state.
+
+| Format | Zoom | Rotate | Fit width | Search / pages |
+| --- | --- | --- | --- | --- |
+| PDF | Yes | Yes | Yes | Search embedded text when present; page navigation supported. |
+| Images | Yes | Yes | Yes | Neither; no OCR. |
+| Word `.docx`, Markdown, text, code | Yes | Yes | Hidden | Search rendered text; no original page model. |
+| Excel | Yes | Hidden | Hidden | Search active sheet; no page model. |
+| HTML | Hidden | Hidden | Hidden | Search accessible body text; no page model. |
+| Audio/video, legacy `.doc`, unknown formats | Hidden | Hidden | Hidden | Both hidden. |
+
+Fit width is only offered for PDF and images, whose renderers support geometric scaling; other document renderers currently change font sizes. Empty/error views hide content actions, and images must decode successfully before image actions become available. Loaded files can still be downloaded when preview is unsupported. Print is available for printable documents, tables, images and HTML when explicitly enabled.
+
+Search uses pale yellow for matches and orange with a thin outline for the active result. PDF text layers blend highlights with the canvas so even opaque custom highlight colors preserve the visible glyphs. Other document formats retain their text colors and inline layout.
+
 Alternatively, supply `renderToolbar(container, api)` to mount custom DOM **inside** the viewer, including in fullscreen. It is called once per toolbar mount, and can return cleanup. Keep the callback stable in framework components to retain its inputs:
 
 ```ts

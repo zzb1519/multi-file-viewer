@@ -2,7 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.2.1 - 2026-12-08
+
+- Fixed opaque PDF search highlights covering canvas text; added pale yellow matches and an outlined orange active result.
+- Hide unsupported toolbar actions by the actual rendered file; expose action capability flags for custom toolbars and ignore unsupported API calls.
+- Wait for images to decode before exposing image actions; hide content actions for failed previews and keep unsupported controls out of overflow menus.
+- Fixed document printing to use a local frame instead of a noopener window that cannot be accessed.
+- Added browser capability coverage and a pixel regression test proving opaque highlights preserve PDF text.
+
+## 0.2.0
 
 - Added compact toolbars, editable zoom percentages, PDF page inputs and document search controls.
 - Added custom toolbar mounting/cleanup, state subscriptions, PDF page navigation and search APIs across core, React and Vue.

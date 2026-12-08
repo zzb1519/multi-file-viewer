@@ -54,6 +54,19 @@ unsubscribe();
 
 也可通过选项 `onStateChange`、`onPageChange`、`onSearchChange` 接收变化。React 和 Vue ref 均暴露新增 API，Vue 还可以通过 `ref.api` 访问完整 API。分页、搜索是否可用由 `canPaginate` / `canSearch` 表示，渲染完成后即可获取。
 
+内置工具栏会自动隐藏当前文件不支持的功能。自定义工具栏请使用 `state.canZoom`、`canRotate`、`canFitWidth`、`canReset`、`canPrint`、`canDownload`、`canFullscreen` 判断按钮是否显示，并在 `state.loading` 时禁用文档操作。`canPrint` / `canDownload` 同时受 `printable` / `downloadable` 控制；`canFullscreen` 取决于浏览器支持。开关配置为 `true` 不会强制显示不支持的功能，调用对应 API 也不会改变文件状态。
+
+| 文件类型 | 缩放 | 旋转 | 适应宽度 | 搜索 / 页码 |
+| --- | --- | --- | --- | --- |
+| PDF | 支持 | 支持 | 支持 | 有内置文字时搜索；支持页码 |
+| 图片 | 支持 | 支持 | 支持 | 均不支持，无 OCR |
+| Word `.docx`、Markdown、文本、代码 | 支持 | 支持 | 不显示 | 有正文时搜索；无原始页码 |
+| Excel | 支持 | 不显示 | 不显示 | 搜索当前工作表；无页码 |
+| HTML | 不显示 | 不显示 | 不显示 | 可访问正文时搜索；无页码 |
+| 音视频、旧版 `.doc`、未知格式 | 不显示 | 不显示 | 不显示 | 均不显示 |
+
+适应宽度仅在能按几何比例缩放的 PDF 和图片上显示；其他文档当前通过字号缩放，无法可靠改变页面宽度。空白或加载失败时隐藏内容操作；图片解码失败时不显示图片操作。下载仍可用于已加载但无法预览的文件。打印仅用于可打印的文档、表格、图片与 HTML，并须开启 `printable`。
+
 如果希望自定义工具栏位于组件内部、全屏时也可见，使用 `renderToolbar(container, api)`。每次挂载时调用一次，可以返回清理函数；框架中应保持函数引用稳定，避免输入框重新挂载：
 
 ```ts
@@ -101,6 +114,8 @@ style: {
 | 图片、音视频、旧版 `.doc` | 无 | 不提供文字搜索、OCR。 |
 
 搜索可以跨行内标签匹配，不跨独立段落、单元格或 PDF 页面。缩放、旋转、切换工作表后恢复关键词并重建高亮；更换文件时清空搜索和页码。没有内置文字的扫描 PDF 会返回 `canSearch: false`。PDF 目前仍逐页渲染全部页面，大文件性能需要单独优化。
+
+搜索默认使用淡黄色背景；当前结果使用橙色背景及细描边。PDF 高亮在页面内使用混合显示，保留 Canvas 原始字形，即使通过 CSS 变量设置不透明颜色也不会盖住文字；HTML 和其他文档保持原文字颜色及行内排版。
 
 运行 `node scripts/test-browser.mjs` 可执行本机 Chromium/Edge 浏览器回归验证；可通过 `VIEWER_BROWSER` 指定浏览器路径。
 

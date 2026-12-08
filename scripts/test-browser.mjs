@@ -21,14 +21,14 @@ for (const candidate of candidates) {
 }
 assert(executable, 'Set VIEWER_BROWSER to a Chromium browser executable.');
 
-function makePdf() {
+function makePdf(withText = true) {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R] /Count 3 >>'
   ];
   for (let page = 1; page <= 3; page += 1) {
     objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 9 0 R >> >> /Contents ${page * 2 + 2} 0 R >>`);
-    const stream = `BT /F1 18 Tf 50 730 Td (Page ${page} searchable document) Tj 0 -35 Td (Alpha beta ALPHA) Tj 0 -35 Td (Literal a+b [test]) Tj ET`;
+    const stream = withText ? `BT /F1 18 Tf 50 730 Td (Page ${page} searchable document) Tj 0 -35 Td (Alpha beta ALPHA) Tj 0 -35 Td (Literal a+b [test]) Tj ET` : '';
     objects.push(`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`);
   }
   objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
@@ -54,6 +54,13 @@ zip.file('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schem
 zip.file('word/document.xml', '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Alpha </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>beta</w:t></w:r></w:p><w:p><w:r><w:t>中文搜索 Alpha</w:t></w:r></w:p></w:body></w:document>');
 const fixtures = {
   '/fixtures/document.pdf': makePdf(),
+  '/fixtures/no-text.pdf': makePdf(false),
+  '/fixtures/image.svg': Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100"><rect width="400" height="100" fill="white"/><text x="10" y="40">Alpha in image</text></svg>'),
+  '/fixtures/broken.png': Buffer.from('invalid image'),
+  '/fixtures/video.mp4': Buffer.alloc(0),
+  '/fixtures/audio.mp3': Buffer.alloc(0),
+  '/fixtures/unsupported.bin': Buffer.from('Alpha not supported'),
+  '/fixtures/legacy.doc': Buffer.from('legacy binary placeholder'),
   '/fixtures/book.xlsx': XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }),
   '/fixtures/document.docx': await zip.generateAsync({ type: 'nodebuffer' }),
   '/fixtures/document.md': Buffer.from('# Document\n\nAlpha **beta** and ALPHA.\n\n中文搜索，中文搜索。\n\nLiteral a+b [test].'),
@@ -70,7 +77,7 @@ const server = await createServer({
     vite.middlewares.use((request, response, next) => {
       const fixture = fixtures[request.url];
       if (!fixture) return next();
-      response.setHeader('Content-Type', request.url.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/octet-stream');
+      response.setHeader('Content-Type', request.url.endsWith('.html') ? 'text/html; charset=utf-8' : request.url.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream');
       response.end(fixture);
     });
   } }]
@@ -122,6 +129,41 @@ try {
   });
   assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description ?? result.exceptionDetails?.text);
   const report = result.result.value;
+  // Inspect real composited pixels: DOM/style assertions alone cannot detect a
+  // transparent text layer whose opaque background covers the PDF canvas ink.
+  const region = await send('Runtime.evaluate', {
+    expression: `(() => {
+      const mark = document.querySelector('.mfv-pdf-text-layer mark.is-active');
+      const rect = mark.getBoundingClientRect();
+      const canvas = mark.closest('.mfv-pdf-page').querySelector('canvas');
+      const page = canvas.getBoundingClientRect();
+      const x = Math.floor(rect.x), y = Math.floor(rect.y);
+      const width = Math.ceil(rect.right) - x, height = Math.ceil(rect.bottom) - y;
+      const ratio = canvas.width / page.width;
+      const data = canvas.getContext('2d').getImageData(Math.round((x - page.x) * ratio), Math.round((y - page.y) * ratio), Math.round(width * ratio), Math.round(height * ratio)).data;
+      let ink = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] < 80 && data[i+1] < 80 && data[i+2] < 80) ink++;
+      return { x, y, width, height, scale: 1, ink };
+    })()`, returnByValue: true
+  });
+  assert(!region.exceptionDetails, region.exceptionDetails?.text);
+  const { ink, ...clip } = region.result.value;
+  const crop = await send('Page.captureScreenshot', { format: 'png', clip });
+  const pixels = await send('Runtime.evaluate', {
+    expression: `(async () => {
+      const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,${crop.data}')).blob());
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width; canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d'); ctx.drawImage(bitmap, 0, 0);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let ink = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] < 80 && data[i+1] < 80 && data[i+2] < 80) ink++;
+      bitmap.close(); return ink;
+    })()`, awaitPromise: true, returnByValue: true
+  });
+  assert(ink > 20 && pixels.result.value >= ink * 0.85, `PDF highlight obscured text: ${pixels.result.value}/${ink} dark pixels remain.`);
+  report.results.push({ name: 'Opaque PDF search highlight preserves visible canvas text (pixel regression)' });
+  report.passed += 1;
   console.log(JSON.stringify(report, null, 2));
   assert(report.failed === 0, `${report.failed} browser regression tests failed.`);
   {

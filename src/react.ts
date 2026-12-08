@@ -32,6 +32,13 @@ export const MultiFileViewerReact = forwardRef<MultiFileViewerReactRef, MultiFil
       fullscreen: false,
       canPaginate: false,
       canSearch: false,
+      canZoom: false,
+      canRotate: false,
+      canFitWidth: false,
+      canReset: false,
+      canPrint: false,
+      canDownload: false,
+      canFullscreen: false,
       search: { query: '', total: 0, current: 0, caseSensitive: false }
     },
     subscribe: listener => {

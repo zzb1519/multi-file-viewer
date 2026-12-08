@@ -179,6 +179,14 @@ export interface ViewerState {
   currentPage?: number;
   canPaginate: boolean;
   canSearch: boolean;
+  /** Available actions for the current rendered file, independent of toolbar visibility. */
+  canZoom: boolean;
+  canRotate: boolean;
+  canFitWidth: boolean;
+  canReset: boolean;
+  canPrint: boolean;
+  canDownload: boolean;
+  canFullscreen: boolean;
   search: ViewerSearchState;
 }
 

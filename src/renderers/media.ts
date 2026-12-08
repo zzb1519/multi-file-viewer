@@ -3,7 +3,7 @@ import type { ViewerRenderer } from '../types';
 
 export const imageRenderer: ViewerRenderer = {
   kind: 'image',
-  render(container, { file, state }) {
+  async render(container, { file, state, signal }) {
     const wrapper = createElement('div', { className: 'mfv-media-frame' });
     const image = createElement('img', {
       className: 'mfv-image',
@@ -17,6 +17,24 @@ export const imageRenderer: ViewerRenderer = {
     });
     wrapper.appendChild(image);
     container.appendChild(wrapper);
+    await new Promise<void>((resolve, reject) => {
+      const cleanup = () => {
+        image.removeEventListener('load', loaded);
+        image.removeEventListener('error', failed);
+        signal?.removeEventListener('abort', aborted);
+      };
+      const loaded = () => { cleanup(); resolve(); };
+      const failed = () => { cleanup(); reject(new Error('Image could not be decoded.')); };
+      const aborted = () => { cleanup(); resolve(); };
+      image.addEventListener('load', loaded, { once: true });
+      image.addEventListener('error', failed, { once: true });
+      signal?.addEventListener('abort', aborted, { once: true });
+      if (signal?.aborted) aborted();
+      else if (image.complete) {
+        if (image.naturalWidth) loaded();
+        else failed();
+      }
+    });
   }
 };
 
