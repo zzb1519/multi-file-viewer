@@ -56,7 +56,7 @@ export const audioRenderer: ViewerRenderer = {
 
 export const htmlRenderer: ViewerRenderer = {
   kind: 'html',
-  render(container, { file, options }) {
+  async render(container, { file, options, signal }) {
     const iframe = createElement('iframe', {
       className: 'mfv-html',
       attrs: {
@@ -68,6 +68,16 @@ export const htmlRenderer: ViewerRenderer = {
       iframe.classList.add('mfv-media-contain');
     }
 
+    const loaded = new Promise<void>(resolve => {
+      const done = () => {
+        iframe.removeEventListener('load', done);
+        signal?.removeEventListener('abort', done);
+        resolve();
+      };
+      iframe.addEventListener('load', done, { once: true });
+      signal?.addEventListener('abort', done, { once: true });
+      if (signal?.aborted) done();
+    });
     if (file.url) {
       iframe.src = file.url;
     } else {
@@ -75,5 +85,6 @@ export const htmlRenderer: ViewerRenderer = {
     }
 
     container.appendChild(iframe);
+    await loaded;
   }
 };

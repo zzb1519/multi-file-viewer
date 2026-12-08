@@ -27,12 +27,16 @@ export type {
   PdfOptions,
   RendererContext,
   RequiredViewerOptions,
+  SearchOptions,
   ToolbarConfig,
+  ToolbarRenderer,
   ViewerApi,
   ViewerFile,
   ViewerLocale,
   ViewerRenderer,
+  ViewerSearchState,
   ViewerState,
+  ViewerStateListener,
   ViewerTheme,
   WordOptions
 } from './types';

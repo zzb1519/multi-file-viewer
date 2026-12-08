@@ -36,6 +36,10 @@ export interface ViewerTheme {
 
 export interface ToolbarConfig {
   visible?: boolean;
+  variant?: 'default' | 'compact';
+  filename?: boolean;
+  pageNavigation?: boolean;
+  search?: boolean;
   zoom?: boolean;
   rotate?: boolean;
   download?: boolean;
@@ -95,7 +99,29 @@ export interface ViewerLocale {
   sheet?: string;
   page?: string;
   error?: string;
+  search?: string;
+  previousMatch?: string;
+  nextMatch?: string;
+  clearSearch?: string;
+  noMatches?: string;
 }
+
+export interface SearchOptions {
+  caseSensitive?: boolean;
+}
+
+export interface ViewerSearchState {
+  query: string;
+  total: number;
+  /** One-based result number; zero when there is no active result. */
+  current: number;
+  caseSensitive: boolean;
+}
+
+export type ViewerStateListener = (state: ViewerState) => void;
+
+/** Called once per mount. Use api.subscribe() for updates; return a cleanup function. */
+export type ToolbarRenderer = (container: HTMLElement, api: ViewerApi) => void | (() => void);
 
 export interface MultiFileViewerOptions {
   file?: ViewerFile | FileSource;
@@ -108,6 +134,7 @@ export interface MultiFileViewerOptions {
   layout?: ViewerLayoutOptions;
   theme?: ViewerTheme;
   toolbar?: boolean | ToolbarConfig;
+  renderToolbar?: ToolbarRenderer;
   language?: LocaleName;
   locale?: LocaleName | ViewerLocale;
   initialZoom?: number;
@@ -134,6 +161,9 @@ export interface MultiFileViewerOptions {
   onZoomChange?: (zoom: number) => void;
   onRotateChange?: (rotate: number) => void;
   onSheetChange?: (sheetName: string) => void;
+  onStateChange?: ViewerStateListener;
+  onPageChange?: (page: number) => void;
+  onSearchChange?: (search: ViewerSearchState) => void;
 }
 
 export interface ViewerState {
@@ -146,11 +176,24 @@ export interface ViewerState {
   fullscreen: boolean;
   activeSheet?: string;
   pageCount?: number;
+  currentPage?: number;
+  canPaginate: boolean;
+  canSearch: boolean;
+  search: ViewerSearchState;
 }
 
 export interface ViewerApi {
   setFile: (file: ViewerFile | FileSource, options?: { filename?: string; type?: FileKind }) => Promise<void>;
   getState: () => ViewerState;
+  /** Immediately emits a snapshot. Returns an unsubscribe function. */
+  subscribe: (listener: ViewerStateListener) => () => void;
+  goToPage: (page: number) => void;
+  nextPage: () => void;
+  previousPage: () => void;
+  search: (query: string, options?: SearchOptions) => ViewerSearchState;
+  nextMatch: () => void;
+  previousMatch: () => void;
+  clearSearch: () => void;
   zoomIn: () => void;
   zoomOut: () => void;
   setZoom: (zoom: number) => void;
@@ -186,6 +229,8 @@ export interface RendererContext {
   options: RequiredViewerOptions;
   setState: (patch: Partial<ViewerState>) => void;
   setSheet: (sheetName: string) => void;
+  /** Aborted when this render is superseded, the file changes, or the viewer is destroyed. */
+  signal?: AbortSignal;
 }
 
 export interface ViewerRenderer {
@@ -225,6 +270,10 @@ export type RequiredViewerOptions = Omit<
   | 'onZoomChange'
   | 'onRotateChange'
   | 'onSheetChange'
+  | 'renderToolbar'
+  | 'onStateChange'
+  | 'onPageChange'
+  | 'onSearchChange'
 > & {
   file?: ViewerFile | FileSource;
   filename?: string;
@@ -233,6 +282,7 @@ export type RequiredViewerOptions = Omit<
   layout: ResolvedViewerLayoutOptions;
   theme: ResolvedViewerTheme;
   toolbar: ResolvedToolbarConfig;
+  renderToolbar?: ToolbarRenderer;
   language?: LocaleName;
   locale: ResolvedViewerLocale;
   excel: ResolvedExcelOptions;
@@ -246,4 +296,7 @@ export type RequiredViewerOptions = Omit<
   onZoomChange?: (zoom: number) => void;
   onRotateChange?: (rotate: number) => void;
   onSheetChange?: (sheetName: string) => void;
+  onStateChange?: ViewerStateListener;
+  onPageChange?: (page: number) => void;
+  onSearchChange?: (search: ViewerSearchState) => void;
 };

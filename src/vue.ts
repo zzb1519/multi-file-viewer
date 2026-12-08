@@ -1,7 +1,7 @@
 import { defineComponent, h, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import type { PropType } from 'vue';
 import { MultiFileViewer } from './core/MultiFileViewer';
-import type { MultiFileViewerOptions, ViewerApi } from './types';
+import type { MultiFileViewerOptions, SearchOptions, ViewerApi, ViewerStateListener } from './types';
 import './style.css';
 
 export const MultiFileViewerVue = defineComponent({
@@ -53,6 +53,14 @@ export const MultiFileViewerVue = defineComponent({
       },
       setFile: (...args: Parameters<ViewerApi['setFile']>) => apiRef.value?.setFile(...args),
       getState: () => apiRef.value?.getState(),
+      subscribe: (listener: ViewerStateListener) => apiRef.value?.subscribe(listener) ?? (() => {}),
+      goToPage: (page: number) => apiRef.value?.goToPage(page),
+      nextPage: () => apiRef.value?.nextPage(),
+      previousPage: () => apiRef.value?.previousPage(),
+      search: (query: string, options?: SearchOptions) => apiRef.value?.search(query, options),
+      nextMatch: () => apiRef.value?.nextMatch(),
+      previousMatch: () => apiRef.value?.previousMatch(),
+      clearSearch: () => apiRef.value?.clearSearch(),
       zoomIn: () => apiRef.value?.zoomIn(),
       zoomOut: () => apiRef.value?.zoomOut(),
       setZoom: (zoom: number) => apiRef.value?.setZoom(zoom),
@@ -78,12 +86,16 @@ export type {
   LocaleName,
   MultiFileViewerOptions,
   PdfOptions,
+  SearchOptions,
   ToolbarConfig,
+  ToolbarRenderer,
   ViewerApi,
   ViewerFile,
   ViewerLocale,
   ViewerRenderer,
+  ViewerSearchState,
   ViewerState,
+  ViewerStateListener,
   ViewerTheme,
   WordOptions
 } from './types';

@@ -1,7 +1,7 @@
 import { createElement as createReactElement, forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import { MultiFileViewer } from './core/MultiFileViewer';
-import type { MultiFileViewerOptions, ViewerApi } from './types';
+import type { MultiFileViewerOptions, ViewerApi, ViewerStateListener } from './types';
 import './style.css';
 
 export interface MultiFileViewerReactProps extends MultiFileViewerOptions {
@@ -15,6 +15,7 @@ export const MultiFileViewerReact = forwardRef<MultiFileViewerReactRef, MultiFil
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<MultiFileViewer | null>(null);
   const apiRef = useRef<ViewerApi | null>(null);
+  const subscriptions = useRef(new Set<ViewerStateListener>());
   const refApi = useMemo<ViewerApi>(() => ({
     setFile: (...args) => {
       const api = apiRef.current;
@@ -28,8 +29,23 @@ export const MultiFileViewerReact = forwardRef<MultiFileViewerReactRef, MultiFil
       loading: false,
       zoom: props.initialZoom ?? 1,
       rotate: 0,
-      fullscreen: false
+      fullscreen: false,
+      canPaginate: false,
+      canSearch: false,
+      search: { query: '', total: 0, current: 0, caseSensitive: false }
     },
+    subscribe: listener => {
+      subscriptions.current.add(listener);
+      if (apiRef.current) listener(apiRef.current.getState());
+      return () => { subscriptions.current.delete(listener); };
+    },
+    goToPage: page => apiRef.current?.goToPage(page),
+    nextPage: () => apiRef.current?.nextPage(),
+    previousPage: () => apiRef.current?.previousPage(),
+    search: (query, options) => apiRef.current?.search(query, options) ?? { query, total: 0, current: 0, caseSensitive: options?.caseSensitive ?? false },
+    nextMatch: () => apiRef.current?.nextMatch(),
+    previousMatch: () => apiRef.current?.previousMatch(),
+    clearSearch: () => apiRef.current?.clearSearch(),
     zoomIn: () => apiRef.current?.zoomIn(),
     zoomOut: () => apiRef.current?.zoomOut(),
     setZoom: (zoom) => apiRef.current?.setZoom(zoom),
@@ -50,12 +66,19 @@ export const MultiFileViewerReact = forwardRef<MultiFileViewerReactRef, MultiFil
       return;
     }
 
-    const viewer = new MultiFileViewer(containerRef.current, props);
+    const viewer = new MultiFileViewer(containerRef.current, { ...props, onReady: undefined });
     viewerRef.current = viewer;
     apiRef.current = viewer.api;
+    // One forwarding subscription also covers listeners registered before passive effects
+    // and remounts performed by React StrictMode.
+    const unsubscribe = viewer.api.subscribe(state => {
+      subscriptions.current.forEach(listener => listener({ ...state, search: { ...state.search } }));
+    });
+    props.onReady?.(viewer.api);
 
     return () => {
       viewer.destroy();
+      unsubscribe();
       viewerRef.current = null;
       apiRef.current = null;
     };
@@ -83,12 +106,16 @@ export type {
   LocaleName,
   MultiFileViewerOptions,
   PdfOptions,
+  SearchOptions,
   ToolbarConfig,
+  ToolbarRenderer,
   ViewerApi,
   ViewerFile,
   ViewerLocale,
   ViewerRenderer,
+  ViewerSearchState,
   ViewerState,
+  ViewerStateListener,
   ViewerTheme,
   WordOptions
 } from './types';

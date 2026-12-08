@@ -1,5 +1,109 @@
 # multi-file-viewer
 
+## 自定义工具栏、PDF 页码与正文搜索
+
+使用紧凑工具栏，可以实现左侧页码、缩放百分比、适应宽度，右侧正文搜索的布局：
+
+```ts
+const viewer = createViewer('#viewer', {
+  file: '/files/report.pdf',
+  toolbar: {
+    variant: 'compact',
+    filename: false,
+    pageNavigation: true,
+    search: true,
+    rotate: false,
+    reset: false,
+    download: false,
+    fullscreen: false
+  }
+});
+```
+
+缩放百分比支持输入，例如 `125%`；页码输入后按 Enter 或失焦跳转。搜索提供高亮、当前结果/总数、上一处/下一处，支持 Enter 查找下一处、Shift+Enter 查找上一处、Escape 清除，并兼容中文输入法。
+
+### 完全自定义界面
+
+设置 `toolbar: false`，在业务侧自行编写 React/Vue 工具栏，通过 ref、`onReady` 或 `createViewer` 返回的 API 调用功能：
+
+```ts
+const unsubscribe = viewer.subscribe(state => {
+  // 订阅时立即收到一次快照，之后在状态变化时通知。
+  console.log(Math.round(state.zoom * 100));
+  console.log(state.currentPage, state.pageCount);
+  console.log(state.canPaginate, state.canSearch, state.search);
+});
+
+viewer.zoomIn();
+viewer.zoomOut();
+viewer.setZoom(1.25);
+viewer.fitWidth();
+viewer.goToPage(3); // PDF 页码从 1 开始，越界自动限制。
+viewer.nextPage();
+viewer.previousPage();
+viewer.search('关键词', { caseSensitive: false });
+viewer.nextMatch();
+viewer.previousMatch();
+viewer.clearSearch();
+
+// 组件卸载时取消订阅。
+unsubscribe();
+```
+
+`state.search` 包括 `query`、`total`、`current` 和 `caseSensitive`；`current` 从 1 开始，没有结果时为 0。`search()` 同步返回搜索状态，默认不区分大小写，按普通文本匹配，不解释正则表达式。
+
+也可通过选项 `onStateChange`、`onPageChange`、`onSearchChange` 接收变化。React 和 Vue ref 均暴露新增 API，Vue 还可以通过 `ref.api` 访问完整 API。分页、搜索是否可用由 `canPaginate` / `canSearch` 表示，渲染完成后即可获取。
+
+如果希望自定义工具栏位于组件内部、全屏时也可见，使用 `renderToolbar(container, api)`。每次挂载时调用一次，可以返回清理函数；框架中应保持函数引用稳定，避免输入框重新挂载：
+
+```ts
+createViewer('#viewer', {
+  file: '/files/report.pdf',
+  renderToolbar(container, api) {
+    const minus = document.createElement('button');
+    minus.textContent = '−';
+    minus.onclick = () => api.zoomOut();
+    const value = document.createElement('span');
+    const plus = document.createElement('button');
+    plus.textContent = '+';
+    plus.onclick = () => api.zoomIn();
+    container.append(minus, value, plus);
+    return api.subscribe(state => {
+      value.textContent = `${Math.round(state.zoom * 100)}%`;
+    });
+  }
+});
+```
+
+### 样式与配置
+
+新增工具栏配置：`variant: 'default' | 'compact'`，以及 `filename`、`pageNavigation`、`search` 开关。默认显示文件名、PDF 页码和可搜索格式的搜索框；原有缩放、旋转等开关继续有效。
+
+可通过 CSS 覆盖 `.mfv-toolbar`、`.mfv-toolbar-button`、`.mfv-page-input`、`.mfv-zoom-input`、`.mfv-toolbar-search` 等类，也支持以下变量：
+
+```ts
+style: {
+  '--mfv-toolbar-height': '34px',
+  '--mfv-toolbar-button-size': '26px',
+  '--mfv-search-highlight': '#fff0a0',
+  '--mfv-search-active-highlight': '#ffbd66'
+}
+```
+
+### 支持范围
+
+| 格式 | 分页 | 搜索 |
+| --- | --- | --- |
+| PDF | 当前页、总页数、跳页、滚动同步 | 搜索全部已渲染页面的内置文字；`pdf.renderTextLayer` 默认改为 `true`，设为 `false` 会关闭 PDF 搜索。 |
+| Word `.docx`、Markdown、TXT、代码 | 无原始分页 | 搜索正文，保留行内格式；代码行号不参与搜索。 |
+| Excel、CSV、TSV | 无 PDF 分页 | 当前工作表中已渲染的单元格，受 `maxRows` / `maxColumns` 限制；切换工作表保留关键词并重新匹配。 |
+| HTML | 无原始分页 | 加载后可访问的 iframe 正文；跨域 iframe 的 DOM 无法搜索。 |
+| 图片、音视频、旧版 `.doc` | 无 | 不提供文字搜索、OCR。 |
+
+搜索可以跨行内标签匹配，不跨独立段落、单元格或 PDF 页面。缩放、旋转、切换工作表后恢复关键词并重建高亮；更换文件时清空搜索和页码。没有内置文字的扫描 PDF 会返回 `canSearch: false`。PDF 目前仍逐页渲染全部页面，大文件性能需要单独优化。
+
+运行 `node scripts/test-browser.mjs` 可执行本机 Chromium/Edge 浏览器回归验证；可通过 `VIEWER_BROWSER` 指定浏览器路径。
+
 [English](./README.md) | [GitHub](https://github.com/zzb1519/multi-file-viewer)
 
 
@@ -266,6 +370,10 @@ type MultiFileViewerOptions = {
 | 参数 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `visible` | `boolean` | `true` | 是否显示工具栏。 |
+| `variant` | `'default' \| 'compact'` | `'default'` | 紧凑布局将操作区放左侧、搜索放右侧。 |
+| `filename` | `boolean` | `true` | 是否显示文件名。 |
+| `pageNavigation` | `boolean` | `true` | 是否显示 PDF 页码输入和总页数。 |
+| `search` | `boolean` | `true` | 有可搜索文字时显示正文搜索。 |
 | `zoom` | `boolean` | `true` | 是否显示放大/缩小与缩放百分比。 |
 | `rotate` | `boolean` | `true` | 是否显示旋转按钮。 |
 | `download` | `boolean` | `true` | 是否显示下载按钮。 |

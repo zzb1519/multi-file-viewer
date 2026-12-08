@@ -286,6 +286,10 @@ type MultiFileViewerOptions = {
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `visible` | `boolean` | `true` | Show or hide the toolbar. |
+| `variant` | `'default' \| 'compact'` | `'default'` | Compact layout places actions left and search right. |
+| `filename` | `boolean` | `true` | Show the file name. |
+| `pageNavigation` | `boolean` | `true` | Show PDF current page, total pages and page input. |
+| `search` | `boolean` | `true` | Show document search when text is available. |
 | `zoom` | `boolean` | `true` | Show zoom controls and zoom percentage. |
 | `rotate` | `boolean` | `true` | Show rotate button. |
 | `download` | `boolean` | `true` | Show download button. |
@@ -311,6 +315,82 @@ type MultiFileViewerOptions = {
 ### Other Compound Options
 
 The package also exposes `ViewerFile`, `ViewerTheme`, `ViewerLocale`, `PdfOptions`, `CodeOptions`, `WordOptions`, `ViewerRenderer`, and `RendererContext` as TypeScript types. See [README.zh-CN.md](./README.zh-CN.md) for the full detailed table, or use editor IntelliSense from the exported declarations.
+
+## Custom Toolbar, PDF Pages, and Document Search
+
+Use the compact toolbar to place page navigation, zoom percentage and fit-width controls on the left, with document search on the right:
+
+```ts
+const viewer = createViewer('#viewer', {
+  file: '/files/report.pdf',
+  toolbar: {
+    variant: 'compact',
+    filename: false,
+    pageNavigation: true,
+    search: true,
+    rotate: false,
+    reset: false,
+    download: false,
+    fullscreen: false
+  }
+});
+```
+
+The percentage is editable (`125%` means `setZoom(1.25)`). Enter a page number to jump. Search supports literal text, case-insensitive matching by default, highlighted results, wraparound previous/next navigation, Enter / Shift+Enter, and Escape to clear. Chinese input composition is supported.
+
+For complete control over markup and styling, set `toolbar: false` and render your own React/Vue/application toolbar outside the viewer. All controls are available through `ViewerApi`:
+
+```ts
+const unsubscribe = viewer.subscribe(state => {
+  // Immediately receives a snapshot, then receives every state change.
+  console.log(Math.round(state.zoom * 100), state.currentPage, state.pageCount);
+  console.log(state.canPaginate, state.canSearch, state.search);
+});
+
+viewer.goToPage(3); // One-based PDF page; clamps to the available range.
+viewer.nextPage();
+viewer.previousPage();
+viewer.search('keyword', { caseSensitive: false }); // Returns ViewerSearchState.
+viewer.nextMatch();
+viewer.previousMatch();
+viewer.clearSearch();
+unsubscribe();
+```
+
+`ViewerSearchState` contains `query`, `total`, `current` (one-based; `0` for no match), and `caseSensitive`. `onStateChange`, `onPageChange`, and `onSearchChange` are also available as options. React refs and Vue refs expose the same methods; Vue also exposes `ref.api`. React users should unsubscribe in their effect cleanup.
+
+Alternatively, supply `renderToolbar(container, api)` to mount custom DOM **inside** the viewer, including in fullscreen. It is called once per toolbar mount, and can return cleanup. Keep the callback stable in framework components to retain its inputs:
+
+```ts
+createViewer('#viewer', {
+  file: '/files/report.pdf',
+  renderToolbar(container, api) {
+    const minus = document.createElement('button');
+    minus.textContent = '−';
+    minus.onclick = () => api.zoomOut();
+    const value = document.createElement('span');
+    const plus = document.createElement('button');
+    plus.textContent = '+';
+    plus.onclick = () => api.zoomIn();
+    container.append(minus, value, plus);
+    return api.subscribe(state => {
+      value.textContent = `${Math.round(state.zoom * 100)}%`;
+    });
+  }
+});
+```
+
+Override `.mfv-toolbar`, `.mfv-toolbar-button`, `.mfv-page-input`, `.mfv-zoom-input`, and `.mfv-toolbar-search` for styling. CSS variables include `--mfv-toolbar-height`, `--mfv-toolbar-button-size`, `--mfv-search-highlight`, and `--mfv-search-active-highlight`. Pass variables as strings, for example `style: { '--mfv-toolbar-button-size': '26px' }`.
+
+| Format | Pages | Search scope |
+| --- | --- | --- |
+| PDF | Current page, total pages, jump, and scroll tracking | All rendered text layers; `pdf.renderTextLayer` defaults to `true`. Setting it to `false` disables PDF search. |
+| Word `.docx`, Markdown, text, code | No original page model | Rendered body text; inline formatting is preserved, code line numbers are excluded. |
+| Excel / CSV / TSV | No PDF page model | Rendered cells in the active sheet, bounded by `maxRows` / `maxColumns`. Changing sheets re-applies the query. |
+| HTML | No original page model | Accessible iframe body text after loading. Cross-origin iframe DOM cannot be searched. |
+| Images, video, audio, legacy `.doc` | No | No text search or OCR. |
+
+Search matches may span inline formatting, but not separate paragraphs, cells or PDF pages. Search results are rebuilt after zoom, rotation and sheet changes. A new file clears the query and page state. Capability flags are available after rendering completes; scanned PDFs with no embedded text have `canSearch: false`. PDF rendering currently processes every page, so very large documents still require further performance work.
 
 ## API
 

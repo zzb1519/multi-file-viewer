@@ -24,6 +24,7 @@
   border-radius: 8px;
   overflow: hidden;
   box-sizing: border-box;
+  container-type: inline-size;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
@@ -34,11 +35,12 @@
 }
 
 .mfv-toolbar {
+  --mfv-control-size: var(--mfv-toolbar-button-size, 32px);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 44px;
+  min-height: var(--mfv-toolbar-height, 44px);
   padding: 6px 10px;
   color: var(--mfv-toolbar-text);
   background: var(--mfv-toolbar-background);
@@ -47,6 +49,10 @@
 
 .mfv-toolbar[hidden] {
   display: none;
+}
+
+.mfv-toolbar [hidden] {
+  display: none !important;
 }
 
 .mfv-toolbar-group {
@@ -91,8 +97,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 32px;
-  height: 32px;
+  min-width: var(--mfv-control-size);
+  height: var(--mfv-control-size);
   padding: 0 8px;
   color: var(--mfv-toolbar-text);
   background: transparent;
@@ -105,7 +111,7 @@
 }
 
 .mfv-icon-button {
-  width: 32px;
+  width: var(--mfv-control-size);
   padding: 0;
 }
 
@@ -122,6 +128,120 @@
 .mfv-toolbar-button:hover {
   background: var(--mfv-accent);
   border-color: var(--mfv-border);
+}
+
+.mfv-toolbar-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.mfv-toolbar input {
+  height: var(--mfv-control-size);
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--mfv-border);
+  border-radius: 4px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.mfv-toolbar input:focus-visible,
+.mfv-toolbar-button:focus-visible {
+  outline: 2px solid var(--mfv-primary);
+  outline-offset: 1px;
+}
+
+.mfv-toolbar-pages {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.mfv-page-input {
+  width: 48px;
+  padding: 0 3px;
+  text-align: center;
+  appearance: textfield;
+}
+
+.mfv-page-input::-webkit-inner-spin-button,
+.mfv-page-input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.mfv-toolbar .mfv-zoom-input {
+  width: 58px;
+  min-width: 0;
+  border-color: transparent;
+  text-align: center;
+}
+
+.mfv-toolbar-search {
+  flex: 0 1 330px;
+  min-width: 160px;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.mfv-search-input {
+  width: 100%;
+  min-width: 40px;
+  padding: 0 8px;
+}
+
+.mfv-search-count {
+  min-width: 30px;
+  font-size: 11px;
+  text-align: center;
+  color: var(--mfv-muted-text);
+  white-space: nowrap;
+}
+
+.mfv-toolbar[data-variant="compact"] {
+  --mfv-control-size: var(--mfv-toolbar-button-size, 24px);
+  min-height: var(--mfv-toolbar-height, 34px);
+  gap: 8px;
+  padding: 4px 10px;
+}
+
+.mfv-toolbar[data-variant="compact"] .mfv-toolbar-actions {
+  justify-content: flex-start;
+}
+
+.mfv-toolbar[data-variant="compact"] .mfv-toolbar-button {
+  gap: 5px;
+  font-size: 12px;
+}
+
+.mfv-toolbar[data-variant="compact"] .mfv-toolbar-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.mfv-toolbar[data-variant="compact"] .mfv-toolbar-control {
+  gap: 3px;
+}
+
+@media (max-width: 640px) {
+  .mfv-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .mfv-toolbar-search {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
+
+@container (max-width: 640px) {
+  .mfv-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .mfv-toolbar-search {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
 }
 
 .mfv-toolbar-overflow {
@@ -241,6 +361,7 @@
 }
 
 .mfv-pdf-page {
+  position: relative;
   background: #ffffff;
   border: 1px solid var(--mfv-border);
   box-shadow: 0 8px 24px rgb(23 32 51 / 10%);
@@ -248,6 +369,56 @@
 
 .mfv-pdf-canvas {
   display: block;
+}
+
+/* Scoped PDF.js text-layer layout. Glyphs stay transparent above the canvas. */
+.mfv-pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  text-align: initial;
+  line-height: 1;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+}
+
+.mfv-pdf-text-layer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+}
+
+.mfv-pdf-text-layer span.markedContent {
+  top: 0;
+  height: 0;
+}
+
+.mfv-pdf-text-layer[data-main-rotation="90"] {
+  transform: rotate(90deg) translateY(-100%);
+}
+
+.mfv-pdf-text-layer[data-main-rotation="180"] {
+  transform: rotate(180deg) translate(-100%, -100%);
+}
+
+.mfv-pdf-text-layer[data-main-rotation="270"] {
+  transform: rotate(270deg) translateX(-100%);
+}
+
+.mfv-search-highlight {
+  padding: 0;
+  margin: 0;
+  color: inherit;
+  background: var(--mfv-search-highlight, rgb(255 214 0 / 40%));
+  border-radius: 1px;
+  font: inherit;
+}
+
+.mfv-search-highlight.is-active {
+  background: var(--mfv-search-active-highlight, rgb(255 145 0 / 60%));
 }
 
 .mfv-word,

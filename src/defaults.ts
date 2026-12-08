@@ -15,7 +15,12 @@ export const defaultLocale: Required<ViewerLocale> = {
   more: 'More actions',
   sheet: 'Sheet',
   page: 'Page',
-  error: 'Preview failed'
+  error: 'Preview failed',
+  search: 'Search in document',
+  previousMatch: 'Previous match',
+  nextMatch: 'Next match',
+  clearSearch: 'Clear search',
+  noMatches: 'No matches'
 };
 
 export const zhCNLocale: Required<ViewerLocale> = {
@@ -33,7 +38,12 @@ export const zhCNLocale: Required<ViewerLocale> = {
   more: '\u66f4\u591a\u64cd\u4f5c',
   sheet: '\u5de5\u4f5c\u8868',
   page: '\u9875',
-  error: '\u9884\u89c8\u5931\u8d25'
+  error: '\u9884\u89c8\u5931\u8d25',
+  search: '在文档内搜索',
+  previousMatch: '上一处',
+  nextMatch: '下一处',
+  clearSearch: '清除搜索',
+  noMatches: '无匹配结果'
 };
 
 const localeMap: Record<LocaleName, Required<ViewerLocale>> = {
@@ -44,6 +54,10 @@ const localeMap: Record<LocaleName, Required<ViewerLocale>> = {
 
 export const defaultToolbar: Required<ToolbarConfig> = {
   visible: true,
+  variant: 'default',
+  filename: true,
+  pageNavigation: true,
+  search: true,
   zoom: true,
   rotate: true,
   download: true,
@@ -99,6 +113,7 @@ export function resolveOptions(options: MultiFileViewerOptions = {}): RequiredVi
       ...options.theme
     },
     toolbar,
+    renderToolbar: options.renderToolbar,
     language,
     locale,
     initialZoom: options.initialZoom ?? 1,
@@ -120,7 +135,7 @@ export function resolveOptions(options: MultiFileViewerOptions = {}): RequiredVi
     },
     pdf: {
       pageGap: options.pdf?.pageGap ?? 16,
-      renderTextLayer: options.pdf?.renderTextLayer ?? false
+      renderTextLayer: options.pdf?.renderTextLayer ?? true
     },
     code: {
       language: options.code?.language,
@@ -142,7 +157,10 @@ export function resolveOptions(options: MultiFileViewerOptions = {}): RequiredVi
     onError: options.onError,
     onZoomChange: options.onZoomChange,
     onRotateChange: options.onRotateChange,
-    onSheetChange: options.onSheetChange
+    onSheetChange: options.onSheetChange,
+    onStateChange: options.onStateChange,
+    onPageChange: options.onPageChange,
+    onSearchChange: options.onSearchChange
   };
 }
 

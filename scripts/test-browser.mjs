@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { access, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+import XLSX from 'xlsx';
+
+// Reuse the tooling already supplied by the declared Vue plugin and Mammoth deps.
+const { createServer } = await import(pathToFileURL(createRequire(import.meta.resolve('@vitejs/plugin-vue')).resolve('vite')).href);
+const JSZip = createRequire(import.meta.resolve('mammoth'))('jszip');
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const cache = path.join(root, 'node_modules', '.cache', 'viewer-browser-tests');
+await mkdir(cache, { recursive: true });
+const profile = await mkdtemp(path.join(cache, 'edge-'));
+const candidates = [process.env.VIEWER_BROWSER, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe'].filter(Boolean);
+let executable;
+for (const candidate of candidates) {
+  try { await access(candidate); executable = candidate; break; } catch {}
+}
+assert(executable, 'Set VIEWER_BROWSER to a Chromium browser executable.');
+
+function makePdf() {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R] /Count 3 >>'
+  ];
+  for (let page = 1; page <= 3; page += 1) {
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 9 0 R >> >> /Contents ${page * 2 + 2} 0 R >>`);
+    const stream = `BT /F1 18 Tf 50 730 Td (Page ${page} searchable document) Tj 0 -35 Td (Alpha beta ALPHA) Tj 0 -35 Td (Literal a+b [test]) Tj ET`;
+    objects.push(`<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`);
+  }
+  objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  let text = '%PDF-1.4\n';
+  const offsets = [0];
+  objects.forEach((object, index) => {
+    offsets.push(Buffer.byteLength(text));
+    text += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const start = Buffer.byteLength(text);
+  text += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  text += offsets.slice(1).map(offset => `${String(offset).padStart(10, '0')} 00000 n \n`).join('');
+  text += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF`;
+  return Buffer.from(text);
+}
+
+const workbook = XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Name', 'Value'], ['Alpha', 'beta'], ['ALPHA', 'a+b']]), 'First');
+XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Second'], ['Alpha']]), 'Second');
+const zip = new JSZip();
+zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+zip.file('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+zip.file('word/document.xml', '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Alpha </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>beta</w:t></w:r></w:p><w:p><w:r><w:t>中文搜索 Alpha</w:t></w:r></w:p></w:body></w:document>');
+const fixtures = {
+  '/fixtures/document.pdf': makePdf(),
+  '/fixtures/book.xlsx': XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }),
+  '/fixtures/document.docx': await zip.generateAsync({ type: 'nodebuffer' }),
+  '/fixtures/document.md': Buffer.from('# Document\n\nAlpha **beta** and ALPHA.\n\n中文搜索，中文搜索。\n\nLiteral a+b [test].'),
+  '/fixtures/document.txt': Buffer.from('Alpha alpha ALPHA\n中文搜索 中文搜索\na+b [test]'),
+  '/fixtures/document.ts': Buffer.from('const Alpha = "alpha";\n// 中文搜索\nconst literal = "a+b";'),
+  '/fixtures/document.html': Buffer.from('<!doctype html><html><head><title>Test</title></head><body><p>Alpha <b>beta</b></p><p>中文搜索 Alpha</p></body></html>')
+};
+const server = await createServer({
+  root,
+  configFile: false,
+  optimizeDeps: { include: ['react', 'react-dom/client', 'vue', 'pdfjs-dist', 'dompurify', 'lucide', 'mammoth/mammoth.browser', 'marked', 'prismjs', 'xlsx'] },
+  server: { host: '127.0.0.1', port: 0 },
+  plugins: [{ name: 'test-fixtures', configureServer(vite) {
+    vite.middlewares.use((request, response, next) => {
+      const fixture = fixtures[request.url];
+      if (!fixture) return next();
+      response.setHeader('Content-Type', request.url.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/octet-stream');
+      response.end(fixture);
+    });
+  } }]
+});
+
+let browser;
+let socket;
+try {
+  await server.listen();
+  const address = server.httpServer.address();
+  const base = `http://127.0.0.1:${address.port}`;
+  console.log(`Test server: ${base}`);
+  browser = spawn(executable, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { windowsHide: true, stdio: 'ignore' });
+  browser.on('error', error => console.error(error));
+  let debuggingPort;
+  for (let attempt = 0; attempt < 150; attempt += 1) {
+    try { debuggingPort = Number((await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]); break; } catch {}
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert(debuggingPort, 'Browser did not start its debugging endpoint.');
+  console.log(`Browser debugging port: ${debuggingPort}`);
+  const page = await (await fetch(`http://127.0.0.1:${debuggingPort}/json/new?${encodeURIComponent(`${base}/scripts/browser-tests.html`)}`, { method: 'PUT' })).json();
+  socket = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  let id = 0;
+  const pending = new Map();
+  socket.onmessage = event => {
+    const message = JSON.parse(event.data);
+    if (pending.has(message.id)) {
+      const { resolve, reject } = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.error) reject(message.error); else resolve(message.result);
+    }
+    if (message.method === 'Runtime.exceptionThrown') console.error('Browser exception:', message.params.exceptionDetails.text, message.params.exceptionDetails.exception?.description);
+    if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') console.error('Browser:', ...message.params.args.map(arg => arg.value ?? arg.description));
+  };
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const requestId = ++id;
+    pending.set(requestId, { resolve, reject });
+    socket.send(JSON.stringify({ id: requestId, method, params }));
+  });
+  await send('Runtime.enable');
+  console.log('Running viewer regression tests...');
+  const result = await send('Runtime.evaluate', {
+    expression: 'new Promise((resolve, reject) => { const started = Date.now(); const poll = () => { if (window.__viewerTests) window.__viewerTests.then(resolve, reject); else if (Date.now() - started > 45000) reject(new Error("Test module did not load")); else setTimeout(poll, 50); }; poll(); })',
+    awaitPromise: true,
+    returnByValue: true,
+    timeout: 90000
+  });
+  assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description ?? result.exceptionDetails?.text);
+  const report = result.result.value;
+  console.log(JSON.stringify(report, null, 2));
+  assert(report.failed === 0, `${report.failed} browser regression tests failed.`);
+  {
+    const screenshot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(process.env.VIEWER_SCREENSHOT ?? path.join(cache, 'toolbar.png'), Buffer.from(screenshot.data, 'base64'));
+  }
+  // Ask Chromium to retire its worker/render processes before closing the dev server.
+  await Promise.race([send('Browser.close').catch(() => {}), new Promise(resolve => setTimeout(resolve, 2000))]);
+} finally {
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ id: 1000000, method: 'Browser.close' }));
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  socket?.close();
+  if (browser && browser.exitCode === null) {
+    const exited = new Promise(resolve => browser.once('exit', resolve));
+    browser.kill();
+    await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 2000))]);
+  }
+  server.httpServer?.closeAllConnections();
+  await server.close();
+  // Only remove the exact profile generated under this test's workspace cache.
+  if (path.dirname(profile) === cache) {
+    try { await rm(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); }
+    catch (error) {
+      if (!['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(error.code)) throw error;
+      console.warn('Browser profile is still locked; retained in the test cache.');
+    }
+  }
+}

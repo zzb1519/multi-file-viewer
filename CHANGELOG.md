@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- Added compact toolbars, editable zoom percentages, PDF page inputs and document search controls.
+- Added custom toolbar mounting/cleanup, state subscriptions, PDF page navigation and search APIs across core, React and Vue.
+- Added PDF.js text layers, search highlighting and result navigation for PDF, Word, Markdown, code, text, active Excel sheets and accessible HTML frames. No OCR is performed.
+- Preserve search after zoom/rotation/sheet changes; cancel superseded PDF renders and prevent stale file updates.
+- Avoid document rerenders for callback-only or toolbar-only framework updates.
+- Added browser regression tests and custom toolbar examples in English and Chinese documentation.
+
 ## 0.1.5 - 2026-05-19
 
 ### Fixed

@@ -9,10 +9,13 @@ import {
   StretchHorizontal,
   ZoomIn,
   ZoomOut,
+  ChevronUp,
+  ChevronDown,
+  X,
   type IconNode
 } from 'lucide';
 
-export type IconName = 'zoomIn' | 'zoomOut' | 'fitWidth' | 'rotate' | 'reset' | 'print' | 'download' | 'fullscreen' | 'exitFullscreen' | 'more';
+export type IconName = 'zoomIn' | 'zoomOut' | 'fitWidth' | 'rotate' | 'reset' | 'print' | 'download' | 'fullscreen' | 'exitFullscreen' | 'more' | 'previous' | 'next' | 'close';
 
 const ICONS: Record<IconName, IconNode> = {
   zoomIn: ZoomIn,
@@ -24,7 +27,10 @@ const ICONS: Record<IconName, IconNode> = {
   download: Download,
   fullscreen: Maximize,
   exitFullscreen: Minimize,
-  more: MoreHorizontal
+  more: MoreHorizontal,
+  previous: ChevronUp,
+  next: ChevronDown,
+  close: X
 };
 
 export function renderIcon(name: IconName): string {

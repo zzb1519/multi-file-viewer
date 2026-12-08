@@ -6,14 +6,20 @@ import type {
   LoadedFile,
   MultiFileViewerOptions,
   RequiredViewerOptions,
+  SearchOptions,
+  ToolbarRenderer,
   ViewerApi,
   ViewerFile,
   ViewerRenderer,
+  ViewerSearchState,
+  ViewerStateListener,
   ViewerState
 } from '../types';
 import { clearElement, createElement, formatSize, makeButton, setStyles } from '../utils/dom';
 import { downloadUrl, loadFile, normalizeFile, releaseLoadedFile } from '../utils/file';
 import { renderIcon, type IconName } from '../utils/icons';
+import { Toolbar } from './Toolbar';
+import { clearHighlights, highlightText, type SearchMatch } from './search';
 
 const ROOT_CLASS = 'mfv-root';
 
@@ -29,6 +35,17 @@ export class MultiFileViewer {
   private renderToken = 0;
   private destroyed = false;
   private state: ViewerState;
+  private readonly listeners = new Set<ViewerStateListener>();
+  private defaultToolbar?: Toolbar;
+  private customToolbar?: ToolbarRenderer;
+  private toolbarCleanup?: () => void;
+  private renderController?: AbortController;
+  private renderRevision = 0;
+  private rendering = false;
+  private pendingLoad = false;
+  private matches: SearchMatch[] = [];
+  private scrollFrame = 0;
+  private pageObserver?: IntersectionObserver;
 
   readonly api: ViewerApi;
 
@@ -48,13 +65,17 @@ export class MultiFileViewer {
     element.appendChild(this.root);
     document.addEventListener('fullscreenchange', this.handleFullscreenChange);
     document.addEventListener('click', this.handleDocumentClick);
+    this.viewport.addEventListener('scroll', this.handleScroll, { passive: true });
 
     this.state = {
       kind: this.options.type ?? 'unknown',
       loading: false,
       zoom: this.options.initialZoom,
       rotate: 0,
-      fullscreen: false
+      fullscreen: false,
+      canPaginate: false,
+      canSearch: false,
+      search: emptySearch()
     };
 
     this.api = this.createApi();
@@ -79,6 +100,8 @@ export class MultiFileViewer {
   }
 
   setOptions(options: MultiFileViewerOptions): void {
+    if (this.destroyed) return;
+    const previous = this.options;
     const previousFile = this.options.file;
     this.options = resolveOptions({
       ...this.options,
@@ -115,7 +138,7 @@ export class MultiFileViewer {
     this.applyRootOptions();
     this.renderToolbar();
 
-    if (options.file && options.file !== previousFile) {
+    if (options.file && !sameFile(options.file, previousFile)) {
       void this.api.setFile(options.file, {
         filename: options.filename,
         type: options.type
@@ -123,18 +146,30 @@ export class MultiFileViewer {
       return;
     }
 
-    if (this.file) {
+    // Framework renders frequently replace callback identities. Only document-affecting
+    // options should restart parsing/rendering, not a toolbar state update.
+    if (this.file && (renderOptionsKey(previous) !== renderOptionsKey(this.options)
+      || previous.renderers.length !== this.options.renderers.length
+      || previous.renderers.some((renderer, index) => renderer !== this.options.renderers[index]))) {
       void this.renderCurrentFile();
     }
   }
 
   destroy(): void {
+    if (this.destroyed) return;
     this.destroyed = true;
+    this.renderToken += 1;
+    this.renderController?.abort();
+    this.pageObserver?.disconnect();
+    cancelAnimationFrame(this.scrollFrame);
+    this.toolbarCleanup?.();
+    this.listeners.clear();
     this.renderer?.destroy?.();
     releaseLoadedFile(this.file);
     this.toolbarResizeObserver?.disconnect();
     document.removeEventListener('fullscreenchange', this.handleFullscreenChange);
     document.removeEventListener('click', this.handleDocumentClick);
+    this.viewport.removeEventListener('scroll', this.handleScroll);
     this.root.remove();
   }
 
@@ -143,7 +178,20 @@ export class MultiFileViewer {
       setFile: async (file, options) => {
         await this.setFile(file, options);
       },
-      getState: () => ({ ...this.state }),
+      getState: () => this.snapshot(),
+      subscribe: listener => {
+        if (this.destroyed) return () => {};
+        this.listeners.add(listener);
+        listener(this.snapshot());
+        return () => { this.listeners.delete(listener); };
+      },
+      goToPage: page => this.goToPage(page),
+      nextPage: () => this.goToPage((this.state.currentPage ?? 1) + 1),
+      previousPage: () => this.goToPage((this.state.currentPage ?? 1) - 1),
+      search: (query, options) => this.search(query, options),
+      nextMatch: () => this.activateMatch(this.state.search.current),
+      previousMatch: () => this.activateMatch(this.state.search.current - 2),
+      clearSearch: () => { this.search(''); },
       zoomIn: () => this.setZoom(this.state.zoom + this.options.zoomStep),
       zoomOut: () => this.setZoom(this.state.zoom - this.options.zoomStep),
       setZoom: (zoom) => this.setZoom(zoom),
@@ -170,7 +218,13 @@ export class MultiFileViewer {
   }
 
   private async setFile(input: ViewerFile | FileSource, fallback?: { filename?: string; type?: FileKind }): Promise<void> {
+    if (this.destroyed) return;
     const token = ++this.renderToken;
+    this.renderController?.abort();
+    this.pageObserver?.disconnect();
+    this.rendering = false;
+    this.matches = [];
+    this.pendingLoad = true;
     this.renderer?.destroy?.();
     releaseLoadedFile(this.file);
     this.file = undefined;
@@ -179,6 +233,10 @@ export class MultiFileViewer {
       error: undefined,
       activeSheet: undefined,
       pageCount: undefined,
+      currentPage: undefined,
+      canPaginate: false,
+      canSearch: false,
+      search: emptySearch(),
       file: undefined,
       kind: fallback?.type ?? 'unknown'
     });
@@ -203,11 +261,9 @@ export class MultiFileViewer {
       this.updateState({
         file: loadedFile,
         kind: loadedFile.kind,
-        loading: false,
         error: undefined
       });
       await this.renderCurrentFile(token);
-      this.options.onLoad?.({ ...this.state });
     } catch (error) {
       if (this.destroyed || token !== this.renderToken) {
         return;
@@ -224,25 +280,60 @@ export class MultiFileViewer {
       return;
     }
 
+    const revision = ++this.renderRevision;
+    this.renderController?.abort();
+    const controller = new AbortController();
+    this.renderController = controller;
+    this.pageObserver?.disconnect();
     this.renderer?.destroy?.();
+    const page = this.state.currentPage;
+    const scrollTop = this.viewport.scrollTop;
+    const scrollLeft = this.viewport.scrollLeft;
+    this.rendering = true;
+    this.matches = [];
+    this.updateState({ loading: true });
     clearElement(this.content);
+    // Superseded async renderers can only write into their detached surface.
+    const surface = createElement('div', { className: 'mfv-render-surface' });
+    this.content.append(surface);
     this.renderer = this.findRenderer(this.file.kind);
     const renderer = this.renderer;
 
     try {
-      await renderer.render(this.content, {
+      await renderer.render(surface, {
         file: this.file,
         state: { ...this.state },
         options: this.options,
-        setState: (patch) => this.updateState(patch),
-        setSheet: (sheetName) => this.setSheet(sheetName)
+        setState: (patch) => {
+          if (!controller.signal.aborted) this.updateState(patch);
+        },
+        setSheet: (sheetName) => this.setSheet(sheetName),
+        signal: controller.signal
       });
+      if (this.destroyed || controller.signal.aborted || revision !== this.renderRevision || token !== this.renderToken) return;
+      this.rendering = false;
+      const canPaginate = this.state.kind === 'pdf' && Boolean(this.state.pageCount);
+      const canSearch = this.searchRoots().some(root => Boolean(root.textContent?.trim()));
+      this.updateState({ loading: false, error: undefined, canPaginate, canSearch });
+      this.viewport.scrollTop = scrollTop;
+      this.viewport.scrollLeft = scrollLeft;
+      if (canPaginate) {
+        this.goToPage(page ?? 1);
+        this.observePages();
+      }
+      this.rebuildSearch(false);
+      if (this.pendingLoad) {
+        this.pendingLoad = false;
+        this.options.onLoad?.(this.snapshot());
+      }
     } catch (error) {
-      if (this.destroyed || token !== this.renderToken) {
+      if (this.destroyed || controller.signal.aborted || revision !== this.renderRevision || token !== this.renderToken) {
         return;
       }
       const normalizedError = error instanceof Error ? error : new Error(String(error));
-      this.updateState({ error: normalizedError });
+      this.rendering = false;
+      this.matches = [];
+      this.updateState({ loading: false, error: normalizedError, canSearch: false, canPaginate: false });
       this.renderError(normalizedError);
       this.options.onError?.(normalizedError);
     }
@@ -257,56 +348,27 @@ export class MultiFileViewer {
   }
 
   private renderToolbar(): void {
-    clearElement(this.toolbar);
     const toolbar = this.options.toolbar;
     this.toolbar.hidden = !toolbar.visible;
-    if (!toolbar.visible) {
+    const custom = toolbar.visible ? this.options.renderToolbar : undefined;
+    if (this.customToolbar !== custom || !toolbar.visible) {
+      this.toolbarCleanup?.();
+      this.toolbarCleanup = undefined;
+      this.customToolbar = undefined;
+      this.defaultToolbar = undefined;
+      this.toolbar.replaceChildren();
+    }
+    if (!toolbar.visible) return;
+    if (custom) {
+      if (this.customToolbar !== custom) {
+        this.toolbar.removeAttribute('data-variant');
+        this.customToolbar = custom;
+        this.toolbarCleanup = custom(this.toolbar, this.api) || undefined;
+      }
       return;
     }
-
-    const left = createElement('div', { className: 'mfv-toolbar-group mfv-toolbar-title' });
-    const right = createElement('div', { className: 'mfv-toolbar-group mfv-toolbar-actions' });
-    const fileNameText = this.file?.name ?? this.options.filename ?? '';
-    const filename = createElement('div', {
-      className: 'mfv-file-name',
-      text: fileNameText,
-      attrs: {
-        title: fileNameText
-      }
-    });
-    left.appendChild(filename);
-
-    if (toolbar.zoom) {
-      const zoomGroup = createElement('div', { className: 'mfv-toolbar-control mfv-toolbar-zoom' });
-      zoomGroup.append(
-        this.bindButton('zoomOut', this.options.locale.zoomOut, () => this.api.zoomOut()),
-        createElement('span', { className: 'mfv-zoom-value', text: `${Math.round(this.state.zoom * 100)}%` }),
-        this.bindButton('zoomIn', this.options.locale.zoomIn, () => this.api.zoomIn())
-      );
-      right.appendChild(zoomGroup);
-    }
-    if (toolbar.fitWidth) {
-      right.appendChild(this.bindButton('fitWidth', this.options.locale.fitWidth, () => this.api.fitWidth()));
-    }
-    if (toolbar.rotate) {
-      right.appendChild(this.bindButton('rotate', this.options.locale.rotate, () => this.api.rotate()));
-    }
-    if (toolbar.reset) {
-      right.appendChild(this.bindButton('reset', this.options.locale.reset, () => this.api.reset()));
-    }
-    if (toolbar.print && this.options.printable) {
-      right.appendChild(this.bindButton('print', this.options.locale.print, () => this.api.print()));
-    }
-    if (toolbar.download && this.options.downloadable) {
-      right.appendChild(this.bindButton('download', this.options.locale.download, () => void this.api.download()));
-    }
-    if (toolbar.fullscreen) {
-      const icon = this.state.fullscreen ? 'exitFullscreen' : 'fullscreen';
-      const label = this.state.fullscreen ? this.options.locale.exitFullscreen : this.options.locale.fullscreen;
-      right.appendChild(this.bindButton(icon, label, () => void this.api.fullscreen()));
-    }
-
-    this.toolbar.append(left, right);
+    this.defaultToolbar ??= new Toolbar(this.toolbar, this.api);
+    this.defaultToolbar.update(this.options, this.state);
     requestAnimationFrame(() => {
       this.updateToolbarOverflow();
     });
@@ -409,6 +471,7 @@ export class MultiFileViewer {
   }
 
   private setZoom(zoom: number): void {
+    if (this.destroyed || !Number.isFinite(zoom)) return;
     const nextZoom = clamp(zoom, this.options.minZoom, this.options.maxZoom);
     if (nextZoom === this.state.zoom) {
       return;
@@ -419,6 +482,7 @@ export class MultiFileViewer {
   }
 
   private setRotate(rotate: number): void {
+    if (this.destroyed || !Number.isFinite(rotate)) return;
     const nextRotate = ((rotate % 360) + 360) % 360;
     this.updateState({ rotate: nextRotate });
     this.options.onRotateChange?.(nextRotate);
@@ -432,8 +496,9 @@ export class MultiFileViewer {
       return;
     }
 
-    const viewportWidth = this.viewport.clientWidth - 32;
-    const pageWidth = page.scrollWidth || page.getBoundingClientRect().width;
+    const padding = getComputedStyle(this.content);
+    const viewportWidth = this.viewport.clientWidth - parseFloat(padding.paddingLeft) - parseFloat(padding.paddingRight);
+    const pageWidth = page.getBoundingClientRect().width;
     if (pageWidth > 0) {
       this.setZoom(clamp(viewportWidth / pageWidth * this.state.zoom, this.options.minZoom, this.options.maxZoom));
     }
@@ -518,11 +583,140 @@ export class MultiFileViewer {
   }
 
   private updateState(patch: Partial<ViewerState>): void {
+    if (this.destroyed || Object.entries(patch).every(([key, value]) => this.state[key as keyof ViewerState] === value)) return;
+    const previous = this.state;
     this.state = {
       ...this.state,
       ...patch
     };
     this.renderToolbar();
+    if (previous.currentPage !== this.state.currentPage && this.state.currentPage !== undefined) {
+      this.options.onPageChange?.(this.state.currentPage);
+    }
+    if (JSON.stringify(previous.search) !== JSON.stringify(this.state.search)) {
+      this.options.onSearchChange?.({ ...this.state.search });
+    }
+    this.options.onStateChange?.(this.snapshot());
+    this.listeners.forEach(listener => listener(this.snapshot()));
+  }
+
+  private snapshot(): ViewerState {
+    return { ...this.state, file: this.state.file ? { ...this.state.file } : undefined, search: { ...this.state.search } };
+  }
+
+  private goToPage(page: number): void {
+    if (this.destroyed || !Number.isFinite(page) || !this.state.canPaginate || !this.state.pageCount) return;
+    const next = clamp(Math.trunc(page), 1, this.state.pageCount);
+    const element = this.content.querySelector<HTMLElement>(`.mfv-pdf-page[data-page="${next}"]`);
+    if (!element) return;
+    this.scrollToElement(element, false);
+    this.updateState({ currentPage: next });
+  }
+
+  private scrollToElement(element: HTMLElement, center = true): void {
+    const frame = element.ownerDocument.defaultView?.frameElement;
+    if (frame instanceof HTMLElement) {
+      const rect = element.getBoundingClientRect();
+      const view = element.ownerDocument.defaultView!;
+      view.scrollBy(rect.left - view.innerWidth / 2, rect.top - view.innerHeight / 2);
+      this.scrollToElement(frame, center);
+      return;
+    }
+    // Scroll the viewer only, without moving the host application's page.
+    const rect = element.getBoundingClientRect();
+    const view = this.viewport.getBoundingClientRect();
+    this.viewport.scrollTop += rect.top - view.top - (center ? (this.viewport.clientHeight - rect.height) / 2 : 0);
+    if (center) this.viewport.scrollLeft += rect.left - view.left - (this.viewport.clientWidth - rect.width) / 2;
+  }
+
+  private handleScroll = (): void => {
+    if (this.scrollFrame || this.rendering || !this.state.canPaginate) return;
+    this.scrollFrame = requestAnimationFrame(() => {
+      this.scrollFrame = 0;
+      this.trackCurrentPage();
+    });
+  };
+
+  private observePages(): void {
+    if (typeof IntersectionObserver === 'undefined') return;
+    this.pageObserver = new IntersectionObserver(() => this.handleScroll(), { root: this.viewport, threshold: [0, 0.25, 0.5, 0.75, 1] });
+    this.content.querySelectorAll('.mfv-pdf-page').forEach(page => this.pageObserver!.observe(page));
+  }
+
+  private trackCurrentPage(): void {
+    if (this.destroyed || this.rendering || !this.state.canPaginate) return;
+    const view = this.viewport.getBoundingClientRect();
+    let best = 0;
+    let currentPage = this.state.currentPage;
+    this.content.querySelectorAll<HTMLElement>('.mfv-pdf-page').forEach(page => {
+      const rect = page.getBoundingClientRect();
+      const visible = Math.max(0, Math.min(rect.bottom, view.bottom) - Math.max(rect.top, view.top));
+      if (visible > best) {
+        best = visible;
+        currentPage = Number(page.dataset.page);
+      }
+    });
+    if (currentPage !== this.state.currentPage) this.updateState({ currentPage });
+  }
+
+  private searchRoots(): HTMLElement[] {
+    const roots = Array.from(this.content.querySelectorAll<HTMLElement>(
+      '.mfv-pdf-text-layer, .mfv-word, .mfv-markdown, .mfv-text, .mfv-code, .mfv-excel-table tbody td'
+    ));
+    this.content.querySelectorAll<HTMLIFrameElement>('.mfv-html').forEach(frame => {
+      try {
+        const body = frame.contentDocument?.body;
+        if (body) {
+          if (!frame.contentDocument!.getElementById('mfv-search-style')) {
+            const style = frame.contentDocument!.createElement('style');
+            style.id = 'mfv-search-style';
+            style.textContent = '.mfv-search-highlight{padding:0;margin:0;color:inherit;background:#ffe68a;font:inherit}.mfv-search-highlight.is-active{background:#ffb35c}';
+            frame.contentDocument!.head.append(style);
+          }
+          roots.push(body);
+        }
+      } catch {
+        // A custom renderer may use a cross-origin frame; it cannot expose searchable DOM.
+      }
+    });
+    return roots;
+  }
+
+  private clearSearchHighlights(): void {
+    clearHighlights(this.content);
+    this.searchRoots().forEach(root => clearHighlights(root));
+  }
+
+  private search(query: string, options: SearchOptions = {}): ViewerSearchState {
+    if (this.destroyed) return { ...this.state.search };
+    this.clearSearchHighlights();
+    this.matches = [];
+    this.updateState({ search: { query, total: 0, current: 0, caseSensitive: options.caseSensitive ?? false } });
+    if (!this.rendering) this.rebuildSearch(true);
+    return { ...this.state.search };
+  }
+
+  private rebuildSearch(scroll: boolean): void {
+    this.clearSearchHighlights();
+    const search = this.state.search;
+    this.matches = this.state.canSearch ? highlightText(this.searchRoots(), search.query, search) : [];
+    const current = this.matches.length ? clamp(search.current || 1, 1, this.matches.length) : 0;
+    this.updateState({ search: { ...search, total: this.matches.length, current } });
+    if (current) this.activateMatch(current - 1, scroll);
+  }
+
+  private activateMatch(index: number, scroll = true): void {
+    if (!this.matches.length || this.destroyed) return;
+    const previous = this.matches[this.state.search.current - 1];
+    previous?.elements.forEach(element => element.classList.remove('is-active'));
+    const next = ((index % this.matches.length) + this.matches.length) % this.matches.length;
+    const match = this.matches[next];
+    match.elements.forEach(element => element.classList.add('is-active'));
+    if (scroll) this.scrollToElement(match.elements[0]);
+    this.updateState({
+      search: { ...this.state.search, current: next + 1 },
+      ...(scroll && match.page ? { currentPage: match.page } : {})
+    });
   }
 
   private applyRootOptions(): void {
@@ -582,6 +776,22 @@ function mergeLocale(previous: RequiredViewerOptions['locale'], next: MultiFileV
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function emptySearch(): ViewerSearchState {
+  return { query: '', total: 0, current: 0, caseSensitive: false };
+}
+
+function renderOptionsKey(options: RequiredViewerOptions): string {
+  return JSON.stringify([options.width, options.height, options.layout, options.pdf, options.word, options.excel, options.code]);
+}
+
+function sameFile(left: ViewerFile | FileSource, right?: ViewerFile | FileSource): boolean {
+  if (left === right) return true;
+  if (left && right && typeof left === 'object' && typeof right === 'object' && 'source' in left && 'source' in right) {
+    return left.source === right.source && left.name === right.name && left.type === right.type && left.mimeType === right.mimeType;
+  }
+  return false;
 }
 
 function escapeHtml(value: string): string {
