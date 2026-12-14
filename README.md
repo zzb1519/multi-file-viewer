@@ -365,12 +365,14 @@ The built-in toolbar hides unsupported actions automatically. Custom toolbars sh
 | --- | --- | --- | --- | --- |
 | PDF | Yes | Yes | Yes | Search embedded text when present; page navigation supported. |
 | Images | Yes | Yes | Yes | Neither; no OCR. |
-| Word `.docx`, Markdown, text, code | Yes | Yes | Hidden | Search rendered text; no original page model. |
+| Word `.docx`, Confluence MHTML `.doc`, Markdown, text, code | Yes | Yes | Hidden | Search rendered text; no original page model. |
 | Excel | Yes | Hidden | Hidden | Search active sheet; no page model. |
 | HTML | Hidden | Hidden | Hidden | Search accessible body text; no page model. |
 | Audio/video, legacy `.doc`, unknown formats | Hidden | Hidden | Hidden | Both hidden. |
 
 Fit width is only offered for PDF and images, whose renderers support geometric scaling; other document renderers currently change font sizes. Empty/error views hide content actions, and images must decode successfully before image actions become available. Loaded files can still be downloaded when preview is unsupported. Print is available for printable documents, tables, images and HTML when explicitly enabled.
+
+Confluence `.doc` exports whose payload is `multipart/related` MHTML, plus `.mht` / `.mhtml` files, are rendered as sanitized HTML, including decoded quoted-printable / Base64 content and inline images. MHTML is also detected by its payload when an endpoint only returns a Word MIME type. This uses existing dependencies. Legacy binary `.doc` files remain unsupported and need conversion to `.docx` or PDF.
 
 Search uses pale yellow for matches and orange with a thin outline for the active result. PDF text layers blend highlights with the canvas so even opaque custom highlight colors preserve the visible glyphs. Other document formats retain their text colors and inline layout.
 

@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.2.2 - 2026-12-14
+
+- Added browser-side parsing for Confluence MHTML exports returned with `.doc`, `.mht`, `.mhtml` filenames or Word MIME types.
+- Decode quoted-printable/Base64 HTML and inline CID/content-location images; sanitize the rendered body and enable text search.
+- Keep actual legacy binary `.doc` files unsupported and avoid adding runtime dependencies.
+- Added browser coverage for MHTML exports, encoded Chinese text, embedded images, sanitization, searching and binary DOC fallback.
+
 ## 0.2.1 - 2026-12-08
 
 - Fixed opaque PDF search highlights covering canvas text; added pale yellow matches and an outlined orange active result.

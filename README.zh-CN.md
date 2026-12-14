@@ -108,10 +108,12 @@ style: {
 | 格式 | 分页 | 搜索 |
 | --- | --- | --- |
 | PDF | 当前页、总页数、跳页、滚动同步 | 搜索全部已渲染页面的内置文字；`pdf.renderTextLayer` 默认改为 `true`，设为 `false` 会关闭 PDF 搜索。 |
-| Word `.docx`、Markdown、TXT、代码 | 无原始分页 | 搜索正文，保留行内格式；代码行号不参与搜索。 |
+| Word `.docx`、Confluence MHTML `.doc`、Markdown、TXT、代码 | 无原始分页 | 搜索正文，保留行内格式；代码行号不参与搜索。 |
 | Excel、CSV、TSV | 无 PDF 分页 | 当前工作表中已渲染的单元格，受 `maxRows` / `maxColumns` 限制；切换工作表保留关键词并重新匹配。 |
 | HTML | 无原始分页 | 加载后可访问的 iframe 正文；跨域 iframe 的 DOM 无法搜索。 |
 | 图片、音视频、旧版 `.doc` | 无 | 不提供文字搜索、OCR。 |
+
+Confluence 导出时带有 `multipart/related` MIME 内容的 `.doc` 文件，以及 `.mht` / `.mhtml` 文件会识别为 MHTML 网页归档，解码 quoted-printable / Base64 正文和内嵌图片，并经过 DOMPurify 清理。即使接口仅提供 Word MIME 类型而未带文件扩展名，也会按实际 MHTML 内容识别。其他传统二进制 `.doc` 仍不支持，需转换为 `.docx` 或 PDF。该格式使用现有依赖，无需额外安装解析包。
 
 搜索可以跨行内标签匹配，不跨独立段落、单元格或 PDF 页面。缩放、旋转、切换工作表后恢复关键词并重建高亮；更换文件时清空搜索和页码。没有内置文字的扫描 PDF 会返回 `canSearch: false`。PDF 目前仍逐页渲染全部页面，大文件性能需要单独优化。
 

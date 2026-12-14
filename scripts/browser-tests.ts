@@ -119,6 +119,36 @@ async function run() {
     assert(api.search('中文搜索').total === 1, 'Word Chinese search');
     assert(!api.getState().canPaginate, 'Word should not expose fake pages');
   });
+  await test('Confluence MHTML .doc decodes QP HTML, inlines base64/CID images and remains searchable', async () => {
+    await load(api, 'confluence-export.doc');
+    assert(api.getState().kind === 'word' && api.getState().canSearch, 'MHTML file capabilities');
+    const article = fixture.querySelector<HTMLElement>('.mfv-mhtml');
+    assert(article?.textContent?.includes('金融中台 - 调研纪要'), 'UTF-8 quoted-printable body not decoded');
+    assert(article?.querySelector('strong')?.textContent === '格式', 'MHTML formatting lost');
+    assert(!article?.querySelector('script') && !(window as Window & { __mhtmlScriptExecuted?: boolean }).__mhtmlScriptExecuted, 'MHTML script was not sanitized');
+    const images = Array.from(article?.querySelectorAll<HTMLImageElement>('img') ?? []);
+    assert(images.length === 2 && images.every(image => image.src.startsWith('data:image/png;base64,')), 'CID/content-location image resources were not inlined');
+    await Promise.all(images.map(image => image.decode()));
+    assert(images.every(image => image.naturalWidth === 1), 'Inlined MHTML image did not decode');
+    assert(api.search('中文搜索').total === 1, 'MHTML body search');
+  });
+  await test('MHTML detection uses content rather than misleading extension and keeps binary DOC unsupported', async () => {
+    const archiveBlob = new Blob([new Uint8Array(await (await fetch('/fixtures/confluence-export.doc')).arrayBuffer())], { type: 'application/msword' });
+    await api.setFile({ source: archiveBlob, name: 'confluence-export.doc' });
+    assert(!api.getState().error && fixture.querySelector('.mfv-mhtml'), 'MHTML blob was not detected');
+    await load(api, 'legacy.doc');
+    assert(!fixture.querySelector('.mfv-mhtml') && fixture.textContent?.includes('.doc binary documents cannot be rendered safely'), 'Binary DOC should retain unsupported notice');
+  });
+  await test('Actual pasted Confluence export renders when supplied to the browser fixture server', async () => {
+    const response = await fetch('/fixtures/real-confluence-export.doc');
+    if (response.status === 404) return;
+    assert(response.ok, 'Real MHTML fixture request failed');
+    const blob = await response.blob();
+    await api.setFile({ source: blob, name: 'research-summary.doc', type: 'word', mimeType: 'application/msword' });
+    const text = fixture.querySelector('.mfv-mhtml')?.textContent?.trim();
+    assert(text && text.includes('Confluence') === false && text.length > 100, 'Real Confluence MHTML body was not extracted');
+    assert(api.getState().canSearch && api.search('接口').total > 0, 'Real MHTML text search unavailable');
+  });
   await test('Excel searches active sheet, preserves query after sheet change', async () => {
     await load(api, 'book.xlsx');
     assert(api.search('alpha').total === 2, 'Excel search');

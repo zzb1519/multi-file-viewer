@@ -13,6 +13,8 @@ const EXTENSION_KIND_MAP: Record<string, FileKind> = {
   pdf: 'pdf',
   doc: 'word',
   docx: 'word',
+  mht: 'word',
+  mhtml: 'word',
   xls: 'excel',
   xlsx: 'excel',
   xlsm: 'excel',
@@ -86,6 +88,7 @@ const CODE_EXTENSIONS = new Set([
 const MIME_KIND_MAP: Record<string, FileKind> = {
   'application/pdf': 'pdf',
   'application/msword': 'word',
+  'application/x-mimearchive': 'word',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'word',
   'application/vnd.ms-excel': 'excel',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'excel',
@@ -93,7 +96,8 @@ const MIME_KIND_MAP: Record<string, FileKind> = {
   'text/tab-separated-values': 'excel',
   'text/markdown': 'markdown',
   'text/plain': 'text',
-  'text/html': 'html'
+  'text/html': 'html',
+  'multipart/related': 'word'
 };
 
 export function isFileLike(value: unknown): value is File {

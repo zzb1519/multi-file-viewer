@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.2.2 - 2026-12-14
+
+- 新增浏览器端 Confluence MHTML 解析，支持 `.doc`、`.mht`、`.mhtml` 文件名，以及仅通过 Word MIME 类型返回的导出文件。
+- 解码 quoted-printable / Base64 HTML 和内嵌 CID / Content-Location 图片；正文经 DOMPurify 清理并支持搜索。
+- 不新增运行时依赖；真正的旧版二进制 `.doc` 仍提示不支持。
+- 新增浏览器测试，覆盖中文编码、内嵌图片、HTML 清理、搜索及二进制 DOC 降级提示。
+
 ## 0.2.1 - 2026-12-08
 
 - 修复 PDF 搜索高亮使用不透明背景色时遮住 Canvas 文字的问题，匹配结果改为淡黄色，当前结果为带细描边的橙色。

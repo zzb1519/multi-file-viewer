@@ -52,6 +52,47 @@ const zip = new JSZip();
 zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
 zip.file('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
 zip.file('word/document.xml', '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Alpha </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>beta</w:t></w:r></w:p><w:p><w:r><w:t>中文搜索 Alpha</w:t></w:r></w:p></w:body></w:document>');
+function quotedPrintable(bytes) {
+  const tokens = [];
+  for (let index = 0; index < bytes.length; index += 1) {
+    const value = bytes[index];
+    if (value === 13 && bytes[index + 1] === 10) { tokens.push('\r\n'); index += 1; }
+    else if ((value >= 33 && value <= 60) || (value >= 62 && value <= 126)) tokens.push(String.fromCharCode(value));
+    else if (value === 32 || value === 9) tokens.push(String.fromCharCode(value));
+    else tokens.push(`=${value.toString(16).toUpperCase().padStart(2, '0')}`);
+  }
+  let output = '';
+  let column = 0;
+  for (const token of tokens) {
+    if (token === '\r\n') { output += token; column = 0; continue; }
+    if (column + token.length > 72) { output += '=\r\n'; column = 0; }
+    output += token;
+    column += token.length;
+  }
+  return output;
+}
+const mhtmlBoundary = '----=_Part_1_Confluence';
+const mhtmlHtml = '<!doctype html><html><head><meta charset="UTF-8"><title>Confluence export</title></head><body><h1>金融中台 - 调研纪要</h1><p>正文 quoted-printable 编码，并包含 <strong>格式</strong>。</p><p>搜索关键词：中文搜索</p><img src="cid:chart@example.test" alt="内嵌图表"><img src="file:///C:/export/attachment.png" alt="位置引用图片"><script>window.__mhtmlScriptExecuted = true</script></body></html>';
+const mhtml = Buffer.from([
+  'MIME-Version: 1.0',
+  `Content-Type: multipart/related; boundary="${mhtmlBoundary}"`,
+  '',
+  `--${mhtmlBoundary}`,
+  'Content-Type: text/html; charset=UTF-8',
+  'Content-Transfer-Encoding: quoted-printable',
+  'Content-Location: file:///C:/exported.html',
+  '',
+  quotedPrintable(Buffer.from(mhtmlHtml, 'utf8')),
+  `--${mhtmlBoundary}`,
+  'Content-Type: image/png',
+  'Content-Transfer-Encoding: base64',
+  'Content-ID: <chart@example.test>',
+  'Content-Location: file:///C:/export/attachment.png',
+  '',
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jYuoAAAAASUVORK5CYII=',
+  `--${mhtmlBoundary}--`,
+  ''
+].join('\r\n'));
 const fixtures = {
   '/fixtures/document.pdf': makePdf(),
   '/fixtures/no-text.pdf': makePdf(false),
@@ -63,11 +104,15 @@ const fixtures = {
   '/fixtures/legacy.doc': Buffer.from('legacy binary placeholder'),
   '/fixtures/book.xlsx': XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }),
   '/fixtures/document.docx': await zip.generateAsync({ type: 'nodebuffer' }),
+  '/fixtures/confluence-export.doc': mhtml,
   '/fixtures/document.md': Buffer.from('# Document\n\nAlpha **beta** and ALPHA.\n\n中文搜索，中文搜索。\n\nLiteral a+b [test].'),
   '/fixtures/document.txt': Buffer.from('Alpha alpha ALPHA\n中文搜索 中文搜索\na+b [test]'),
   '/fixtures/document.ts': Buffer.from('const Alpha = "alpha";\n// 中文搜索\nconst literal = "a+b";'),
   '/fixtures/document.html': Buffer.from('<!doctype html><html><head><title>Test</title></head><body><p>Alpha <b>beta</b></p><p>中文搜索 Alpha</p></body></html>')
 };
+if (process.env.MHTML_FIXTURE) {
+  fixtures['/fixtures/real-confluence-export.doc'] = await readFile(process.env.MHTML_FIXTURE);
+}
 const server = await createServer({
   root,
   configFile: false,
@@ -76,8 +121,13 @@ const server = await createServer({
   plugins: [{ name: 'test-fixtures', configureServer(vite) {
     vite.middlewares.use((request, response, next) => {
       const fixture = fixtures[request.url];
+      if (request.url === '/fixtures/real-confluence-export.doc' && !fixture) {
+        response.statusCode = 404;
+        response.end('Set MHTML_FIXTURE to enable the real-export fixture.');
+        return;
+      }
       if (!fixture) return next();
-      response.setHeader('Content-Type', request.url.endsWith('.html') ? 'text/html; charset=utf-8' : request.url.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream');
+      response.setHeader('Content-Type', request.url.endsWith('.html') ? 'text/html; charset=utf-8' : request.url.endsWith('.svg') ? 'image/svg+xml' : request.url.endsWith('.doc') ? 'application/msword; charset=UTF-8' : 'application/octet-stream');
       response.end(fixture);
     });
   } }]
