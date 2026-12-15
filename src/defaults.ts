@@ -114,6 +114,7 @@ export function resolveOptions(options: MultiFileViewerOptions = {}): RequiredVi
     },
     toolbar,
     renderToolbar: options.renderToolbar,
+    watermark: options.watermark ?? false,
     language,
     locale,
     initialZoom: options.initialZoom ?? 1,

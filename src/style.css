@@ -281,7 +281,31 @@
   font-variant-numeric: tabular-nums;
 }
 
+.mfv-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  isolation: isolate;
+}
+
+.mfv-watermark {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  user-select: none;
+  background-repeat: repeat;
+}
+
+.mfv-watermark[hidden] {
+  display: none;
+}
+
 .mfv-viewport {
+  z-index: 0;
+  min-width: 0;
   position: relative;
   flex: 1;
   min-height: 0;

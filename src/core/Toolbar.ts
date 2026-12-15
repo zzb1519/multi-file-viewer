@@ -116,12 +116,18 @@ export class Toolbar {
         className: 'mfv-page-input',
         attrs: { type: 'number', min: '1', step: '1', 'aria-label': locale.page }
       });
-      this.pageInput.addEventListener('change', () => {
-        this.api.goToPage(Number(this.pageInput!.value));
+      const commitPage = () => {
+        this.api.goToPage(this.pageInput!.value);
         this.pageInput!.value = String(this.api.getState().currentPage ?? 1);
-      });
+      };
+      this.pageInput.addEventListener('change', commitPage);
+      this.pageInput.addEventListener('blur', commitPage);
       this.pageInput.addEventListener('keydown', event => {
-        if (event.key === 'Enter') this.pageInput!.blur();
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          commitPage();
+          this.pageInput!.blur();
+        }
         if (event.key === 'Escape') {
           this.pageInput!.value = String(this.api.getState().currentPage ?? 1);
           this.pageInput!.blur();

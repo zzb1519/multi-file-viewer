@@ -38,5 +38,6 @@ export type {
   ViewerState,
   ViewerStateListener,
   ViewerTheme,
+  WatermarkOptions,
   WordOptions
 } from './types';

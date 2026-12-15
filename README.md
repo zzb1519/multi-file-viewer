@@ -256,6 +256,7 @@ type MultiFileViewerOptions = {
   pdf?: PdfOptions;
   code?: CodeOptions;
   word?: WordOptions;
+  watermark?: boolean | WatermarkOptions;
   requestHeaders?: HeadersInit;
   requestMode?: RequestMode;
   requestCredentials?: RequestCredentials;
@@ -399,6 +400,31 @@ createViewer('#viewer', {
 
 Override `.mfv-toolbar`, `.mfv-toolbar-button`, `.mfv-page-input`, `.mfv-zoom-input`, and `.mfv-toolbar-search` for styling. CSS variables include `--mfv-toolbar-height`, `--mfv-toolbar-button-size`, `--mfv-search-highlight`, and `--mfv-search-active-highlight`. Pass variables as strings, for example `style: { '--mfv-toolbar-button-size': '26px' }`.
 
+Custom page inputs must bind their own Enter/blur handlers. `api.goToPage(input.value)` accepts numeric strings as well as numbers, ignores blank/invalid values and clamps to the available page range. Prevent the default Enter action inside forms. Keep the editing value separate from subscribed page state: only overwrite the input when it is not focused. Hide it when `!state.canPaginate` and disable it while loading. Page requests made during PDF rerendering are applied when rendering finishes.
+
+### Preview watermark
+
+Watermarks are disabled by default and need no additional dependency:
+
+```ts
+const viewer = createViewer('#viewer', {
+  file: '/files/report.pdf',
+  watermark: {
+    text: ['Internal document', 'User 123'],
+    color: '#666666', opacity: 0.15,
+    fontSize: 18, fontFamily: 'sans-serif', fontWeight: 500,
+    rotate: -25, width: 220, height: 80, gap: [100, 80]
+  }
+});
+viewer.setWatermark(false);
+viewer.setWatermark({ text: 'Custom text', color: '#c00' });
+viewer.setWatermark(true); // Default: Confidential
+```
+
+`watermark` accepts a boolean or `WatermarkOptions`, which also supports `enabled: false`. Text can be a newline-separated string or an array of lines; blank text hides the overlay. Dimensions and gaps use CSS pixels; rotation uses degrees and opacity ranges from 0 to 1. Width/height describe the text area before rotation; increase them for long text. `.mfv-watermark` can be styled to adjust background positioning.
+
+React accepts the `watermark` prop; Vue uses `options.watermark`. Both expose `setWatermark()` on their refs. Each update replaces settings and defaults omitted fields without reloading the document. The overlay covers the visible content area across formats, remains visible during scrolling and zooming, excludes the toolbar, and allows clicks, selection and document search. It affects previews only, without modifying downloads or the library's print output. Native video fullscreen displays the video element separately and does not include the overlay.
+
 | Format | Pages | Search scope |
 | --- | --- | --- |
 | PDF | Current page, total pages, jump, and scroll tracking | All rendered text layers; `pdf.renderTextLayer` defaults to `true`. Setting it to `false` disables PDF search. |
@@ -424,6 +450,7 @@ Search matches may span inline formatting, but not separate paragraphs, cells or
 | `download(filename?)` | Download the current file. |
 | `print()` | Print current preview. |
 | `setSheet(sheetName)` | Switch Excel sheet. |
+| `setWatermark(boolean \| WatermarkOptions)` | Replace or disable the preview watermark. |
 | `destroy()` | Destroy viewer instance. |
 
 To enable printing:

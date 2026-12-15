@@ -317,6 +317,108 @@ async function run() {
     assert(cleanups === 1 && !fixture.children.length, 'Destroy cleanup');
   });
 
+  await test('PDF built-in input commits on Enter and blur, and ignores empty values', async () => {
+    api = makeViewer();
+    await load(api, 'document.pdf');
+    const input = fixture.querySelector<HTMLInputElement>('.mfv-page-input')!;
+    input.focus(); input.value = '2';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    assert(api.getState().currentPage === 2, 'Enter did not commit page');
+    input.focus(); input.value = '3'; input.blur();
+    assert(api.getState().currentPage === 3, 'Blur did not commit page');
+    input.focus(); input.value = ''; input.blur();
+    assert(api.getState().currentPage === 3 && input.value === '3', 'Blank input should restore current page');
+    api.destroy();
+  });
+
+  await test('Custom PDF input accepts strings, moves the viewport and preserves requests during rendering', async () => {
+    let input!: HTMLInputElement;
+    api = makeViewer({ renderToolbar(container, custom) {
+      input = document.createElement('input');
+      const commit = () => custom.goToPage(input.value);
+      input.onblur = commit;
+      input.onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); commit(); } };
+      container.append(input);
+      return custom.subscribe(state => {
+        input.disabled = state.loading || !state.canPaginate;
+        if (document.activeElement !== input) input.value = String(state.currentPage ?? 1);
+      });
+    } });
+    await load(api, 'document.pdf');
+    const viewport = fixture.querySelector<HTMLElement>('.mfv-viewport')!;
+    const assertPageVisible = async (page: number) => {
+      await frame(); await frame();
+      const rect = fixture.querySelector<HTMLElement>(`.mfv-pdf-page[data-page="${page}"]`)!.getBoundingClientRect();
+      assert(api.getState().currentPage === page && Math.abs(rect.top - viewport.getBoundingClientRect().top) < 2, 'Page state/viewport mismatch');
+    };
+    input.focus(); input.value = '2';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    await assertPageVisible(2);
+    input.value = '3'; input.blur();
+    await assertPageVisible(3);
+    for (const invalid of ['', ' ', 'NaN', 'bad', Infinity]) api.goToPage(invalid);
+    assert(api.getState().currentPage === 3, 'Invalid input changed current page');
+    api.setZoom(1.2);
+    api.goToPage('2');
+    await waitFor(() => !api.getState().loading);
+    await assertPageVisible(2);
+    let navigated = false;
+    const unsubscribe = api.subscribe(state => {
+      if (!state.loading && !navigated) { navigated = true; api.goToPage('3'); }
+    });
+    // A request from a ready subscriber must not be overwritten by restoration.
+    navigated = false;
+    api.setZoom(1.1);
+    await waitFor(() => !api.getState().loading);
+    await assertPageVisible(3);
+    unsubscribe(); api.destroy();
+  });
+
+  await test('Watermark options update without reloading, cover scrolling/iframe views and do not block search or clicks', async () => {
+    fixture.replaceChildren();
+    const viewer = new MultiFileViewer(fixture, { height: 500, watermark: false });
+    api = viewer.api;
+    await load(api, 'document.pdf');
+    const surface = fixture.querySelector('.mfv-render-surface');
+    const overlay = fixture.querySelector<HTMLElement>('.mfv-watermark')!;
+    assert(overlay.hidden, 'Watermark should be off by default');
+    viewer.setOptions({ watermark: { text: ['内部资料 <&>', '用户 123'], color: '#cc0000', opacity: 0.2, fontSize: 20, rotate: -30, fontWeight: 600, gap: [50, 40] } });
+    assert(!overlay.hidden && !api.getState().loading && fixture.querySelector('.mfv-render-surface') === surface, 'Watermark reloaded document');
+    const svg = new DOMParser().parseFromString(decodeURIComponent(overlay.style.backgroundImage.split(',')[1].split('"')[0]), 'image/svg+xml');
+    assert(svg.querySelectorAll('text').length === 2 && svg.querySelector('text')?.textContent === '内部资料 <&>', 'Watermark text was not escaped/preserved');
+    assert(svg.querySelector('g')?.getAttribute('opacity') === '0.2' && svg.querySelector('text')?.getAttribute('fill') === '#cc0000', 'Watermark style ignored');
+    const tile = new Image();
+    tile.src = overlay.style.backgroundImage.slice(5, -2);
+    await tile.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = tile.naturalWidth; canvas.height = tile.naturalHeight;
+    const context = canvas.getContext('2d')!;
+    context.drawImage(tile, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    assert(pixels.some((value, index) => index % 4 === 3 && value > 0), 'Watermark image rendered no visible text');
+    const rect = overlay.getBoundingClientRect();
+    const viewport = fixture.querySelector<HTMLElement>('.mfv-viewport')!;
+    assert(Math.abs(rect.height - viewport.clientHeight) < 2 && getComputedStyle(overlay).pointerEvents === 'none', 'Overlay dimensions/input handling');
+    assert(!document.elementFromPoint(rect.left + 10, rect.top + 10)?.closest('.mfv-watermark'), 'Watermark intercepts clicks');
+    api.goToPage(3);
+    await frame();
+    assert(overlay.getBoundingClientRect().top === rect.top, 'Watermark scrolled away');
+    viewer.setOptions({ width: 400, height: 350 });
+    await waitFor(() => !api.getState().loading);
+    assert(Math.abs(overlay.getBoundingClientRect().width - viewport.getBoundingClientRect().width) < 2 && overlay.getBoundingClientRect().height < rect.height, 'Watermark did not follow resize');
+    assert(api.search('内部资料').total === 0 && api.search('alpha').total === 6, 'Watermark interfered with search');
+    await load(api, 'document.html');
+    assert(!overlay.hidden && overlay.getBoundingClientRect().height > 0, 'HTML overlay missing');
+    api.setWatermark({ enabled: false });
+    assert(overlay.hidden, 'Enabled false ignored');
+    api.setWatermark(true);
+    assert(!overlay.hidden && overlay.style.backgroundImage.includes('Confidential'), 'Default watermark missing');
+    api.setWatermark(false);
+    assert(overlay.hidden && overlay.style.backgroundImage === '', 'Watermark not removed');
+    viewer.destroy();
+    assert(!fixture.querySelector('.mfv-watermark'), 'Watermark cleanup');
+  });
+
   await test('Rapid PDF render/file switching cannot write stale state or DOM', async () => {
     api = makeViewer();
     const pending = api.setFile('/fixtures/document.pdf');
@@ -386,6 +488,8 @@ async function run() {
       assert(renders === before + 1 && loads === 1, 'React state update reloaded document');
       assert(refApi!.search('alpha').total === 2, 'React ref search');
       assert(typeof refApi!.goToPage === 'function', 'React ref page API');
+      refApi!.setWatermark({ text: 'React watermark' });
+      assert(!fixture.querySelector<HTMLElement>('.mfv-watermark')!.hidden, 'React watermark API');
     } finally { root.unmount(); }
   });
 
@@ -406,6 +510,8 @@ async function run() {
       assert(updates > 1, 'Vue ref subscribe');
       assert(viewer.value!.api.getState().kind === 'text', 'Vue api accessor');
       assert(typeof viewer.value!.goToPage === 'function', 'Vue page API');
+      viewer.value!.setWatermark({ text: 'Vue watermark' });
+      assert(!fixture.querySelector<HTMLElement>('.mfv-watermark')!.hidden, 'Vue watermark API');
       unsubscribe();
     } finally { app.unmount(); }
   });

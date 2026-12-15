@@ -21,6 +21,7 @@ import { renderIcon, type IconName } from '../utils/icons';
 import { Toolbar } from './Toolbar';
 import { clearHighlights, highlightText, type SearchMatch } from './search';
 import { contentCapabilities } from './capabilities';
+import { Watermark } from './Watermark';
 
 const ROOT_CLASS = 'mfv-root';
 
@@ -29,6 +30,7 @@ export class MultiFileViewer {
   private readonly toolbar: HTMLElement;
   private readonly viewport: HTMLElement;
   private readonly content: HTMLElement;
+  private readonly watermark: Watermark;
   private toolbarResizeObserver?: ResizeObserver;
   private options: RequiredViewerOptions;
   private file?: LoadedFile;
@@ -47,6 +49,7 @@ export class MultiFileViewer {
   private matches: SearchMatch[] = [];
   private scrollFrame = 0;
   private pageObserver?: IntersectionObserver;
+  private pendingPage?: number;
 
   readonly api: ViewerApi;
 
@@ -62,7 +65,10 @@ export class MultiFileViewer {
     this.viewport = createElement('div', { className: 'mfv-viewport' });
     this.content = createElement('div', { className: 'mfv-content' });
     this.viewport.appendChild(this.content);
-    this.root.append(this.toolbar, this.viewport);
+    const body = createElement('div', { className: 'mfv-body' });
+    this.watermark = new Watermark();
+    body.append(this.viewport, this.watermark.element);
+    this.root.append(this.toolbar, body);
     element.appendChild(this.root);
     document.addEventListener('fullscreenchange', this.handleFullscreenChange);
     document.addEventListener('click', this.handleDocumentClick);
@@ -222,6 +228,7 @@ export class MultiFileViewer {
       setSheet: (sheetName) => {
         this.setSheet(sheetName);
       },
+      setWatermark: watermark => this.setOptions({ watermark }),
       destroy: () => this.destroy()
     };
   }
@@ -232,6 +239,7 @@ export class MultiFileViewer {
     this.renderController?.abort();
     this.pageObserver?.disconnect();
     this.rendering = false;
+    this.pendingPage = undefined;
     this.matches = [];
     this.pendingLoad = true;
     this.renderer?.destroy?.();
@@ -325,13 +333,18 @@ export class MultiFileViewer {
       this.rendering = false;
       const canPaginate = this.state.kind === 'pdf' && Boolean(this.state.pageCount);
       const canSearch = this.searchRoots().some(root => Boolean(root.textContent?.trim()));
-      this.updateState({ loading: false, error: undefined, canPaginate, canSearch });
       this.viewport.scrollTop = scrollTop;
       this.viewport.scrollLeft = scrollLeft;
+      let currentPage = this.state.currentPage;
       if (canPaginate) {
-        this.goToPage(page ?? 1);
-        this.observePages();
+        currentPage = clamp(this.pendingPage ?? page ?? 1, 1, this.state.pageCount!);
+        const element = this.content.querySelector<HTMLElement>(`.mfv-pdf-page[data-page="${currentPage}"]`);
+        if (element) this.scrollToElement(element, false);
       }
+      this.pendingPage = undefined;
+      // Restore position before notifying ready listeners, so their page requests win.
+      this.updateState({ loading: false, error: undefined, canPaginate, canSearch, currentPage });
+      if (canPaginate) this.observePages();
       this.rebuildSearch(false);
       if (this.pendingLoad) {
         this.pendingLoad = false;
@@ -626,9 +639,16 @@ export class MultiFileViewer {
     return { ...this.state, file: this.state.file ? { ...this.state.file } : undefined, search: { ...this.state.search } };
   }
 
-  private goToPage(page: number): void {
-    if (this.destroyed || !Number.isFinite(page) || !this.state.canPaginate || !this.state.pageCount) return;
-    const next = clamp(Math.trunc(page), 1, this.state.pageCount);
+  private goToPage(page: number | string): void {
+    if (this.destroyed || this.state.kind !== 'pdf' || (typeof page === 'string' && !page.trim())) return;
+    const value = typeof page === 'string' ? Number(page) : page;
+    if (!Number.isFinite(value)) return;
+    if (this.rendering || this.state.loading) {
+      this.pendingPage = Math.trunc(value);
+      return;
+    }
+    if (!this.state.canPaginate || !this.state.pageCount) return;
+    const next = clamp(Math.trunc(value), 1, this.state.pageCount);
     const element = this.content.querySelector<HTMLElement>(`.mfv-pdf-page[data-page="${next}"]`);
     if (!element) return;
     this.scrollToElement(element, false);
@@ -742,6 +762,7 @@ export class MultiFileViewer {
   }
 
   private applyRootOptions(): void {
+    this.watermark.update(this.options.watermark);
     const theme = this.options.theme;
     const layout = this.options.layout;
     this.root.className = `${ROOT_CLASS} ${this.options.className}`.trim();

@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.3.0 - 2026-12-15
+
+- Add optional preview watermarks with custom multiline text, font, color, opacity, rotation and tile spacing; expose dynamic configuration through core, React and Vue without reloading files or adding dependencies.
+- Accept numeric strings in PDF `goToPage`, ignore blank/invalid input and explicitly commit built-in page inputs on Enter/blur.
+- Preserve page requests during PDF rerendering and prevent restored page positions from overriding navigation in ready-state subscribers.
+- Document custom page inputs and preview-only watermark scope; add browser regressions for actual page positioning, overlays and framework APIs.
+
 ## 0.2.2 - 2026-12-14
 
 - Added browser-side parsing for Confluence MHTML exports returned with `.doc`, `.mht`, `.mhtml` filenames or Word MIME types.

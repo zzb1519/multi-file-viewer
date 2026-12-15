@@ -54,7 +54,7 @@ export const MultiFileViewerVue = defineComponent({
       setFile: (...args: Parameters<ViewerApi['setFile']>) => apiRef.value?.setFile(...args),
       getState: () => apiRef.value?.getState(),
       subscribe: (listener: ViewerStateListener) => apiRef.value?.subscribe(listener) ?? (() => {}),
-      goToPage: (page: number) => apiRef.value?.goToPage(page),
+      goToPage: (page: number | string) => apiRef.value?.goToPage(page),
       nextPage: () => apiRef.value?.nextPage(),
       previousPage: () => apiRef.value?.previousPage(),
       search: (query: string, options?: SearchOptions) => apiRef.value?.search(query, options),
@@ -70,7 +70,8 @@ export const MultiFileViewerVue = defineComponent({
       fullscreen: (enabled?: boolean) => apiRef.value?.fullscreen(enabled),
       download: (filename?: string) => apiRef.value?.download(filename),
       print: () => apiRef.value?.print(),
-      setSheet: (sheetName: string) => apiRef.value?.setSheet(sheetName)
+      setSheet: (sheetName: string) => apiRef.value?.setSheet(sheetName),
+      setWatermark: (watermark: Parameters<ViewerApi['setWatermark']>[0]) => apiRef.value?.setWatermark(watermark)
     });
 
     return () => h('div', { ref: containerRef, class: props.className });
@@ -97,5 +98,6 @@ export type {
   ViewerState,
   ViewerStateListener,
   ViewerTheme,
+  WatermarkOptions,
   WordOptions
 } from './types';

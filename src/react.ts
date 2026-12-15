@@ -63,6 +63,7 @@ export const MultiFileViewerReact = forwardRef<MultiFileViewerReactRef, MultiFil
     download: (filename) => apiRef.current?.download(filename) ?? Promise.resolve(),
     print: () => apiRef.current?.print(),
     setSheet: (sheetName) => apiRef.current?.setSheet(sheetName),
+    setWatermark: watermark => apiRef.current?.setWatermark(watermark),
     destroy: () => apiRef.current?.destroy()
   }), []);
 
@@ -124,5 +125,6 @@ export type {
   ViewerState,
   ViewerStateListener,
   ViewerTheme,
+  WatermarkOptions,
   WordOptions
 } from './types';

@@ -88,6 +88,72 @@ createViewer('#viewer', {
 });
 ```
 
+### 自定义页码输入
+
+自定义页码输入框需要绑定提交事件。`goToPage()` 支持数字或输入框的数字字符串；空值、非数字会忽略，越界页码会限制到有效范围。订阅更新时不要覆盖正在编辑的输入框：
+
+```ts
+renderToolbar(container, api) {
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.min = '1';
+  input.setAttribute('aria-label', '页码');
+  const commit = () => {
+    api.goToPage(input.value);
+    input.value = String(api.getState().currentPage ?? 1);
+  };
+  input.onblur = commit;
+  input.onkeydown = event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commit();
+      input.blur();
+    }
+  };
+  container.append(input);
+  return api.subscribe(state => {
+    input.hidden = !state.canPaginate;
+    input.disabled = state.loading || !state.canPaginate;
+    input.max = String(state.pageCount ?? 1);
+    if (document.activeElement !== input) {
+      input.value = String(state.currentPage ?? 1);
+    }
+  });
+}
+```
+
+React 自定义输入框使用独立的编辑值，在 `onBlur` / `onKeyDown` 中调用 `ref.current?.goToPage(event.currentTarget.value)`；Vue 同样在失焦 / 回车事件中传入输入值。保持 `renderToolbar` 引用稳定。
+
+### 预览水印
+
+默认关闭，适用于所有预览格式，工具栏区域不加水印。无需安装额外依赖：
+
+```ts
+const viewer = createViewer('#viewer', {
+  file: '/files/report.pdf',
+  watermark: {
+    text: ['内部资料', '张三 · 仅供查阅'],
+    color: '#666666',
+    opacity: 0.15,
+    fontSize: 18,
+    fontFamily: 'sans-serif',
+    fontWeight: 500,
+    rotate: -25,
+    width: 220,
+    height: 80,
+    gap: [100, 80]
+  }
+});
+
+viewer.setWatermark(false); // 关闭
+viewer.setWatermark({ text: '自定义文案', color: '#c00', opacity: 0.12 });
+viewer.setWatermark(true); // 使用默认 Confidential 水印
+```
+
+`watermark` 支持 `false`、`true` 或 `WatermarkOptions`；对象内也可通过 `enabled: false` 关闭。文案支持换行字符串或字符串数组，空文案不显示。`fontSize`、`width`、`height`、`gap` 单位为 CSS 像素，`rotate` 单位为度；`width` / `height` 是旋转前的文字区域，长文案可调大。透明度范围为 0–1。可用 `.mfv-watermark` 覆盖背景定位等 CSS。
+
+React 直接传 `watermark` 属性，Vue 通过 `options.watermark` 配置；两者 ref 均暴露 `setWatermark()`。每次调用会替换水印配置，未提供的项恢复默认值；动态更新不重新解析文件。水印覆盖当前可视内容区，滚动和缩放后仍保持，不影响点击、选择文字、搜索。水印仅用于组件预览，不写入下载文件或库内打印输出；原生视频全屏由浏览器单独显示视频元素，也不包含该叠加层。
+
 ### 样式与配置
 
 新增工具栏配置：`variant: 'default' | 'compact'`，以及 `filename`、`pageNavigation`、`search` 开关。默认显示文件名、PDF 页码和可搜索格式的搜索框；原有缩放、旋转等开关继续有效。
@@ -357,6 +423,7 @@ type MultiFileViewerOptions = {
   pdf?: PdfOptions;
   code?: CodeOptions;
   word?: WordOptions;
+  watermark?: boolean | WatermarkOptions;
   requestHeaders?: HeadersInit;
   requestMode?: RequestMode;
   requestCredentials?: RequestCredentials;
@@ -448,6 +515,7 @@ type MultiFileViewerOptions = {
 | `download(filename?)` | 下载当前文件。 |
 | `print()` | 打印当前预览。 |
 | `setSheet(sheetName)` | 切换 Excel 工作表。 |
+| `setWatermark(boolean \| WatermarkOptions)` | 替换预览水印配置或关闭水印。 |
 | `destroy()` | 销毁实例。 |
 
 如需开启打印：

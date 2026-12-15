@@ -66,6 +66,24 @@ export interface PdfOptions {
   renderTextLayer?: boolean;
 }
 
+/** Repeated preview overlay; does not modify downloaded or printed files. Dimensions are CSS pixels. */
+export interface WatermarkOptions {
+  enabled?: boolean;
+  /** A string (newlines supported), or one string per line. */
+  text?: string | string[];
+  color?: string;
+  opacity?: number;
+  fontSize?: number;
+  fontFamily?: string;
+  fontWeight?: string | number;
+  rotate?: number;
+  /** Text area before rotation. Increase for long text. */
+  width?: number;
+  height?: number;
+  /** Horizontal and vertical spacing between tiles. */
+  gap?: [number, number];
+}
+
 export interface CodeOptions {
   language?: string;
   showLineNumbers?: boolean;
@@ -135,6 +153,7 @@ export interface MultiFileViewerOptions {
   theme?: ViewerTheme;
   toolbar?: boolean | ToolbarConfig;
   renderToolbar?: ToolbarRenderer;
+  watermark?: boolean | WatermarkOptions;
   language?: LocaleName;
   locale?: LocaleName | ViewerLocale;
   initialZoom?: number;
@@ -195,7 +214,8 @@ export interface ViewerApi {
   getState: () => ViewerState;
   /** Immediately emits a snapshot. Returns an unsubscribe function. */
   subscribe: (listener: ViewerStateListener) => () => void;
-  goToPage: (page: number) => void;
+  /** One-based PDF page. Accepts numeric input strings; ignores blank/invalid values. */
+  goToPage: (page: number | string) => void;
   nextPage: () => void;
   previousPage: () => void;
   search: (query: string, options?: SearchOptions) => ViewerSearchState;
@@ -212,6 +232,8 @@ export interface ViewerApi {
   download: (filename?: string) => Promise<void>;
   print: () => void;
   setSheet: (sheetName: string) => void;
+  /** Replace watermark settings without reloading the document. false removes the overlay. */
+  setWatermark: (watermark: boolean | WatermarkOptions) => void;
   destroy: () => void;
 }
 
